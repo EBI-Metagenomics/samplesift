@@ -124,14 +124,16 @@ samplesift:tile:<api_name>:<version>:<sha256>
 | --- | --- |
 | `api_name` | The collection's API name; keeps keys of different collections apart and inspectable. |
 | `version` | The collection version described above. |
-| `sha256` | Hash of the JSON array `[table_name, z, x, y, SAMPLESIFT_CLUSTER_RADIUS_PIXELS, SAMPLESIFT_CLUSTER_MAX_ZOOM, filter]`. |
+| `sha256` | Hash of the JSON array `[table_name, z, x, y, "grid", SAMPLESIFT_CLUSTER_RADIUS_PIXELS, SAMPLESIFT_CLUSTER_MAX_ZOOM, filter]`. |
 
 Only the body's `filter` property affects tile bytes, so it is the only part of the
 request body that is hashed. `{}`, `{"filter": null}` and a body that also contains
 `limit` therefore share a key. The filter is serialised with sorted object keys, so
 equivalent CQL2 objects written with properties in a different order share a key too.
 Clustering settings are part of the hash, so changing them and restarting does not
-serve tiles computed with the old values.
+serve tiles computed with the old values. So is the name of the clustering method,
+`"grid"`: prewarmed tiles never expire, so an upgrade that changes the method must
+not serve tiles that an earlier method cached under the same collection version.
 
 Django's own `KEY_PREFIX` and key version, if configured, are applied on top of this
 key by the cache backend.

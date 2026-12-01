@@ -31,7 +31,8 @@ FILTERS = {
         {"op": "s_intersects", "args": [{"property": "geometry"}, BOX]},
     ]},
 }
-PG_SETTINGS = ["shared_buffers", "work_mem", "max_parallel_workers_per_gather", "jit", "server_version"]
+PG_SETTINGS = ["shared_buffers", "work_mem", "max_parallel_workers_per_gather", "parallel_setup_cost", "jit",
+               "server_version"]
 
 
 def viewport(z: int) -> list[tuple[int, int]]:

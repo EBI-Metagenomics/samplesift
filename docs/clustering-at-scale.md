@@ -194,7 +194,9 @@ a target unmet.
    - If every filtered viewport takes under 2 s and unfiltered tiles from zoom 9 up
      meet the p95 target, skip step 3.
 3. **Order the table physically.** Try `CLUSTER` first (option 2), then the Morton key
-   (option 3) if that is not enough. Benchmark again.
+   (option 3) if that is not enough. Benchmark again. `CLUSTER` done, with no gain
+   while the table fits in memory; per-row costs and parallel workers were the
+   bottleneck instead, see the log. The Morton key is still open, for dense tiles.
 4. **Cap prewarming** at a configurable zoom, about 8, and measure prewarm time and
    cache size at 10M.
 5. **Check the result visually** in the development UI. Choose the cell size (32 or
@@ -222,6 +224,10 @@ a target unmet.
 | Pre-bucketed cube for zooms 0 to 5 | deferred | Counts per cell for each combination of two or three categorical fields and binned years, for many users filtering at low zoom at once. It is a second code path, and it is the only option that needs numeric filters limited to fixed ranges. |
 | Splitting polygons into interior and boundary cells | deferred | The plain GiST path already aggregates a polygon holding 1.2M points in 0.78 s. |
 | Collapsing concurrent requests for the same uncached tile | deferred | A cache improvement, independent of clustering. |
+| `CLUSTER` on the GiST index (option 2) | discarded for now | Cut a zoom 8 tile's heap pages from 22,936 to 1,143 with no measurable gain, because the table fits in shared buffers. It may matter when the table does not. |
+| `ST_Transform` to Web Mercator per point | discarded | Each parallel worker initialises PROJ again, about 50 ms per tile. A formula gives the same coordinates. |
+| Preloading PostGIS (`shared_preload_libraries`) | discarded | No measurable change: library loading is not what makes parallel workers slow. |
+| No parallel workers (`max_parallel_workers_per_gather = 0`) | discarded | Makes small tiles 5 to 8 times faster but the unfiltered zoom 0 tile 70% slower. A higher `parallel_setup_cost` keeps both. |
 
 ## Experiment log
 
@@ -276,3 +282,38 @@ a target unmet.
 - Decision: physically order the table (step 3, starting with `CLUSTER`), then
   revisit parallel workers, since reading fewer pages lowers the cost the planner
   estimates.
+
+### 2026-12-01: physical order, projection and parallel workers, 10M rows
+
+Each row adds one change to the previous one. Times are the zoom 0 tile and the sum
+of the 12 viewport tiles at the given zoom.
+
+| Change | category z0 | category z2 | category z8 | range z2 | polygon z4 | none z0 | none z8 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Grid on the GiST index (`1611914`) | 0.99 s | 3.28 s | 1.10 s | 6.20 s | 3.18 s | 8.16 s | 1.57 s |
+| `CLUSTER` on the GiST index | 1.09 s | 3.31 s | 1.06 s | 6.26 s | 3.22 s | 7.69 s | 1.65 s |
+| Mercator formula instead of `ST_Transform` (`8e13e85`) | 0.67 s | 2.58 s | 1.06 s | 2.78 s | 2.30 s | 5.02 s | 1.19 s |
+| `parallel_setup_cost = 200000` | 1.13 s | 1.56 s | 0.13 s | 2.42 s | 2.29 s | 5.10 s | 0.54 s |
+
+- `CLUSTER` took 39 s and shrank the table from 1,868 MB to 1,800 MB. It cut a zoom 8
+  tile's heap pages from 22,936 to 1,143, but the table fits in shared buffers, so
+  every page was already a memory hit and the time did not change.
+- With `ST_Transform`, each parallel worker initialised PROJ again. Removing it took
+  the unfiltered zoom 10 tile from 90 ms to 6 ms. A test checks that the formula
+  agrees with `ST_Transform` to within 1 µm.
+- Starting parallel workers costs about 20 ms on this VM even for a trivial query
+  (26 ms for three workers). Zoom 4 to 8 tiles took about 88 ms with four workers and
+  10 to 15 ms without. Disabling parallel query made the unfiltered zoom 0 tile 70%
+  slower, while `parallel_setup_cost = 200000` keeps workers for large scans only. It
+  is now part of `benchmarks/compose.yml`, and deployments serving large collections
+  should consider it. Preloading PostGIS did not help.
+- The cache key now names the clustering method, so tiles prewarmed by DBSCAN are not
+  served after an upgrade.
+- Against the targets, with all changes:
+  - Filtered viewports meet 2 s at zoom 0, and from zoom 4 up except the polygon at
+    zooms 4 and 6 (2.2–2.3 s). At zoom 2, only the category filter meets it (1.56 s);
+    the range takes 2.42 s and the polygon 4.43 s.
+  - Unfiltered tiles from zoom 8 up meet 200 ms on demand, at 59 ms or less.
+- What remains is tiles with a million or more points in their bounds, at 0.5 to
+  2.2 s each, with cost proportional to the points read. The next lever is a stored
+  key and coordinates (option 3), which avoid reading each point's geometry.

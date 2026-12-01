@@ -80,7 +80,9 @@ def tile_key(collection, version: str, payload: dict[str, Any], z: int, x: int, 
     config = get_settings()
     # Only the filter affects tiles; {} and {"filter": null} therefore share a key.
     # Sorting JSON object keys makes equivalent filters independent of property order.
-    data = [collection.table_name(), z, x, y, config.cluster_radius_pixels,
+    # "grid" names the clustering method: prewarmed tiles never expire, so a new
+    # method must not serve tiles cached by an earlier one under the same version.
+    data = [collection.table_name(), z, x, y, "grid", config.cluster_radius_pixels,
             config.cluster_max_zoom, payload.get("filter")]
     digest = hashlib.sha256(json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode()).hexdigest()
     return f"samplesift:tile:{collection.api_name()}:{version}:{digest}"

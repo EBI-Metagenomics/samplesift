@@ -15,6 +15,9 @@ services:
       - maintenance_work_mem=2GB
       - -c
       - max_parallel_workers_per_gather=4
+      # Starting parallel workers costs about 20 ms here, more than small tiles take.
+      - -c
+      - parallel_setup_cost=200000
       - -c
       - random_page_cost=1.1
     # Parallel query allocates dynamic shared memory in /dev/shm (64MB by default).
