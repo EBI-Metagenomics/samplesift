@@ -28,7 +28,7 @@ from .cache import VERSION_SQL, collection_version, tile_cache, tile_key
 from .config import get_settings
 from .constants import (
     MVT_EXTENT,
-    WEB_MERCATOR_INITIAL_RESOLUTION,
+    VECTOR_TILE_SIZE,
     WEB_MERCATOR_ORIGIN_SHIFT,
     WEB_MERCATOR_SRID,
 )
@@ -37,7 +37,8 @@ from .models import SampleSiftCollection
 from .registry import registry
 
 
-def _tile_polygon(z: int, x: int, y: int) -> Any:
+def _tile_polygon(z: int, x: int, y: int, margin: float = 0.0) -> Any:
+    """Return the tile's WGS84 bounds, widened by ``margin`` tiles on every side."""
     if z < 0 or x < 0 or y < 0 or x >= 2**z or y >= 2**z:
         raise HttpError(422, "z, x, and y must identify a valid Web Mercator tile.")
 
@@ -48,8 +49,8 @@ def _tile_polygon(z: int, x: int, y: int) -> Any:
         value = math.atan(math.sinh(math.pi * (1 - 2 * row / 2**z)))
         return math.degrees(value)
 
-    west, east = longitude(x), longitude(x + 1)
-    north, south = latitude(y), latitude(y + 1)
+    west, east = longitude(x - margin), longitude(x + 1 + margin)
+    north, south = latitude(y - margin), latitude(y + 1 + margin)
     from django.contrib.gis.geos import Polygon
 
     return Polygon.from_bbox((west, south, east, north))
@@ -460,13 +461,16 @@ def _mvt(collection: type[SampleSiftCollection], query: QuerySet[models.Model], 
         sql = f"WITH filtered AS ({base_sql}) SELECT COALESCE(ST_AsMVT(tile, %s, {MVT_EXTENT}, 'geom'), ''::bytea) FROM (SELECT {selected}, false AS cluster, 1 AS point_count, {geometry} FROM filtered) AS tile"
         params = [*base_params, collection.api_name(), z, x, y]
     else:
-        clusters_sql, clusters_params = _clusters_sql(collection, query, z)
+        # The index narrows the scan to the tile. The margin keeps points whose bounds
+        # comparison rounds differently from their cell; the tx/ty test decides ownership.
+        in_tile = query.filter(geometry__bboverlaps=_tile_polygon(z, x, y, margin=1 / MVT_EXTENT))
+        clusters_sql, clusters_params = _clusters_sql(collection, in_tile, z)
         sql = f"""{clusters_sql} SELECT COALESCE({_tile_aggregate()}, ''::bytea) FROM (
             SELECT {_feature_columns(collection)},
             ST_AsMVTGeom(centroid, ST_TileEnvelope(%s, %s, %s), {MVT_EXTENT}, 0, true) AS geom
-            FROM clusters
+            FROM clusters WHERE tx = %s AND ty = %s
         ) AS tile"""
-        params = [*clusters_params, collection.api_name(), z, x, y]
+        params = [*clusters_params, collection.api_name(), z, x, y, x, y]
     with connection.cursor() as cursor:
         cursor.execute(sql, params)
         return bytes(cursor.fetchone()[0])
@@ -475,39 +479,52 @@ def _mvt(collection: type[SampleSiftCollection], query: QuerySet[models.Model], 
 def _clusters_sql(
     collection: type[SampleSiftCollection], query: QuerySet[models.Model], z: int
 ) -> tuple[str, list[Any]]:
-    """Cluster the whole filtered collection once for zoom ``z``.
+    """Group the points of ``query`` into grid cells for zoom ``z``, one cluster per cell.
 
-    Both single tiles and prewarmed zooms cut their features from these rows, so
-    the two paths always agree on membership and properties.
+    Cells subdivide tiles, so each cluster belongs to exactly one tile (``tx``, ``ty``)
+    whichever points ``query`` selects. Single tiles pass the points near the tile and
+    keep its clusters; prewarming passes the whole collection. Both paths cut their
+    features from these rows, so they agree on membership and properties.
     """
     connection = connections[registry.target_database()]
     quote = connection.ops.quote_name
     fields = ["source_pk", *_public_fields(collection)]
-    base_sql, base_params = query.order_by().values(*fields, "geometry").query.sql_with_params()
-    grid_size = WEB_MERCATOR_INITIAL_RESOLUTION / (2**z) * get_settings().cluster_radius_pixels
-    projected_name = "_samplesift_projected_geometry"
-    while projected_name in fields:
-        projected_name = "_" + projected_name
-    projected = quote(projected_name)
-    grouped = ", ".join(
-        f"CASE WHEN count(*) = 1 THEN (array_agg({quote(field)}))[1] END AS {quote(field)}"
-        for field in fields
-    )
-    # The fence keeps filtering and projection before DBSCAN's ordered window.
-    # Centroids reuse the same projected points instead of transforming them again.
-    sql = f"""WITH filtered AS MATERIALIZED (
-        SELECT source.*, ST_Transform(geometry, {WEB_MERCATOR_SRID}) AS {projected}
-        FROM ({base_sql}) AS source
-    ), grouped AS (
-        SELECT ST_ClusterDBSCAN({projected}, eps := %s, minpoints := 1)
-            OVER (ORDER BY source_pk) AS cell, * FROM filtered
+    points_sql, points_params = query.order_by().values("source_pk", "geometry").query.sql_with_params()
+    members_sql, members_params = query.model._base_manager.order_by().values(*fields).query.sql_with_params()
+    cells = _cells_per_tile()
+    side = 2**z * cells
+    size = 2 * WEB_MERCATOR_ORIGIN_SHIFT / side
+    member_fields = ", ".join(f"member.{quote(field)}" for field in fields)
+    # The fence transforms each point once. Points outside the Web Mercator grid
+    # belong to no tile; points on its east or south edge belong to the last cell.
+    # A single point's fields come from its row, so large cells aggregate no arrays.
+    sql = f"""WITH projected AS MATERIALIZED (
+        SELECT source.source_pk, ST_Transform(source.geometry, {WEB_MERCATOR_SRID}) AS point
+        FROM ({points_sql}) AS source
+    ), placed AS (
+        SELECT source_pk, point,
+            (ST_X(point) + {WEB_MERCATOR_ORIGIN_SHIFT}) / {size} AS px,
+            ({WEB_MERCATOR_ORIGIN_SHIFT} - ST_Y(point)) / {size} AS py
+        FROM projected
+    ), cells AS (
+        SELECT LEAST(floor(px), {side - 1})::bigint AS cx, LEAST(floor(py), {side - 1})::bigint AS cy,
+            count(*) AS point_count, avg(ST_X(point)) AS x, avg(ST_Y(point)) AS y, min(source_pk) AS member
+        FROM placed WHERE px >= 0 AND px <= {side} AND py >= 0 AND py <= {side}
+        GROUP BY 1, 2
     ), clusters AS (
-        SELECT {grouped}, count(*) > 1 AS cluster, count(*) AS point_count,
-        md5(min(source_pk)) AS cluster_id,
-        ST_Centroid(ST_Collect({projected})) AS centroid
-        FROM grouped GROUP BY cell
+        SELECT {member_fields}, cells.point_count > 1 AS cluster, cells.point_count,
+            '{z}/' || cells.cx || '/' || cells.cy AS cluster_id,
+            ST_SetSRID(ST_MakePoint(cells.x, cells.y), {WEB_MERCATOR_SRID}) AS centroid,
+            (cells.cx / {cells})::int AS tx, (cells.cy / {cells})::int AS ty
+        FROM cells LEFT JOIN ({members_sql}) AS member
+            ON cells.point_count = 1 AND member.source_pk = cells.member
     )"""
-    return sql, [*base_params, grid_size]
+    return sql, [*points_params, *members_params]
+
+
+def _cells_per_tile() -> int:
+    """Grid cells along a tile side: the cluster radius rounded to a power of two."""
+    return 2 ** max(0, round(math.log2(VECTOR_TILE_SIZE / get_settings().cluster_radius_pixels)))
 
 
 def _feature_columns(collection: type[SampleSiftCollection], source: str = "clusters") -> str:
@@ -528,11 +545,9 @@ def _zoom_tiles(
     """Yield ``(version, x, y, tile)`` for every non-empty clustered tile at ``z``.
 
     ``tiles`` optionally restricts output to selected tile coordinates.
-    The input to clustering remains the whole filtered collection.
-    Clustering runs once for the zoom instead of once per tile. Each centroid is
-    offered to the tiles around its position; ST_AsMVTGeom then keeps exactly the
-    tiles an on-demand request would include it in. The version is selected in
-    the same statement, so it describes the snapshot the tiles were built from.
+    Clustering runs once for the zoom instead of once per tile, and each cluster
+    goes to the tile that owns its cell. The version is selected in the same
+    statement, so it describes the snapshot the tiles were built from.
     """
     connection = connections[registry.target_database()]
     if tiles == []:
@@ -541,36 +556,17 @@ def _zoom_tiles(
     target_params = []
     if tiles is not None:
         placeholders = ", ".join("(%s, %s)" for _ in tiles)
-        target_clause = f" AND (placed.tx, placed.ty) IN ({placeholders})"
+        target_clause = f" AND (clusters.tx, clusters.ty) IN ({placeholders})"
         target_params = [value for tile in tiles for value in tile]
     clusters_sql, clusters_params = _clusters_sql(collection, query, z)
-    # Fractional tile coordinates. ST_AsMVTGeom snaps to the MVT grid, so a centroid
-    # within half a tile pixel of an edge lands on it in both tiles; a one-pixel margin
-    # offers it to both neighbours and ST_AsMVTGeom keeps exactly the right ones.
-    margin = 1 / MVT_EXTENT
-    size = 2 * WEB_MERCATOR_ORIGIN_SHIFT / 2**z
-    last = 2**z - 1
-    column = f"(ST_X(clusters.centroid) + {WEB_MERCATOR_ORIGIN_SHIFT}) / {size}"
-    row = f"({WEB_MERCATOR_ORIGIN_SHIFT} - ST_Y(clusters.centroid)) / {size}"
-
-    def candidates(position: str) -> str:
-        return (
-            f"generate_series(GREATEST(floor({position} - {margin}), 0)::int, "
-            f"LEAST(floor({position} + {margin}), {last})::int)"
-        )
-
-    sql = f"""{clusters_sql} SELECT (SELECT {VERSION_SQL}), placed.tx, placed.ty, {_tile_aggregate()}
-        FROM (
-            SELECT clusters.*, tx, ty FROM clusters
-            CROSS JOIN LATERAL {candidates(column)} AS tx
-            CROSS JOIN LATERAL {candidates(row)} AS ty
-        ) AS placed
+    sql = f"""{clusters_sql} SELECT (SELECT {VERSION_SQL}), clusters.tx, clusters.ty, {_tile_aggregate()}
+        FROM clusters
         CROSS JOIN LATERAL (
-            SELECT {_feature_columns(collection, "placed")},
-            ST_AsMVTGeom(placed.centroid, ST_TileEnvelope(%s, placed.tx, placed.ty), {MVT_EXTENT}, 0, true) AS geom
+            SELECT {_feature_columns(collection)},
+            ST_AsMVTGeom(clusters.centroid, ST_TileEnvelope(%s, clusters.tx, clusters.ty), {MVT_EXTENT}, 0, true) AS geom
         ) AS tile
         WHERE tile.geom IS NOT NULL{target_clause}
-        GROUP BY placed.tx, placed.ty"""
+        GROUP BY clusters.tx, clusters.ty"""
     params = [*clusters_params, collection.table_name(), collection.api_name(), z, *target_params]
     with connection.chunked_cursor() as cursor:
         cursor.execute(sql, params)

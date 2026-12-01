@@ -54,7 +54,7 @@ def _populate(model):
     from django.contrib.gis.geos import Point as GeoPoint
 
     rows = [(lon, lat) for lon in range(-170, 180, 37) for lat in range(-70, 80, 29)]
-    # Centroids exactly on tile edges at every zoom, and one pair that clusters.
+    # Points exactly on tile edges at every zoom, and one pair that shares a cell.
     rows += [(0, 0), (90, 0), (-90, 0), (0.01, 45), (0.02, 45)]
     model.objects.bulk_create(
         model(source_pk=f"p{index}", label=f"l{index % 3}", geometry=GeoPoint(lon, lat, srid=4326))
@@ -107,6 +107,24 @@ def test_zoom_tiles_match_on_demand_tiles(warm_registry):
             for y in range(2**z):
                 assert warmed.pop((x, y), b"") == _mvt(WarmCollection, query, z, x, y), (z, x, y)
         assert not warmed
+
+
+@pytest.mark.django_db(transaction=True)
+def test_every_point_is_counted_once_in_a_tile_that_shows_it(warm_registry):
+    from samplesift.django.api import _clusters_sql
+
+    model = warm_registry
+    call_command("samplesift_sync_schema", "--no-warm-cache")
+    _populate(model)
+    for z in range(4):
+        sql, params = _clusters_sql(WarmCollection, model.objects.all(), z)
+        with connection.cursor() as cursor:
+            cursor.execute(
+                sql + " SELECT sum(point_count), count(*) FILTER (WHERE ST_AsMVTGeom("
+                "centroid, ST_TileEnvelope(%s, tx, ty), 4096, 0, true) IS NULL) FROM clusters",
+                [*params, z],
+            )
+            assert cursor.fetchone() == (model.objects.count(), 0), z
 
 
 @pytest.mark.django_db(transaction=True)

@@ -9,7 +9,7 @@ from samplesift.django.registry import CollectionRegistry
 
 
 @pytest.mark.django_db(transaction=True)
-def test_distance_clusters_cross_tile_boundaries_and_respect_filters() -> None:
+def test_grid_clusters_stay_in_their_tile_and_respect_filters() -> None:
     class Source(models.Model):
         lon = models.FloatField()
         lat = models.FloatField()
@@ -59,18 +59,16 @@ def test_distance_clusters_cross_tile_boundaries_and_respect_filters() -> None:
                 "COALESCE(json_agg(row_to_json(tile)) FILTER (WHERE geom IS NOT NULL), '[]'::json)",
             )
             with connection.cursor() as cursor:
-                cursor.execute(sql, [*params[:-4], *params[-3:]])
+                # Drop the layer name that the replaced aggregate consumed.
+                cursor.execute(sql, [*params[:-6], *params[-5:]])
                 return cursor.fetchone()[0]
 
-        query = model.objects.filter(label="keep")
-        # The shared cluster's centroid belongs to the eastern tile.
-        west, east = features(query, 1), features(query, 2)
-        assert west == []
-        assert east[0]["point_count"] == 2
-        assert east[0]["cluster"] is True
-        single = features(model.objects.filter(source_pk="b"), 2)
-        assert single[0]["point_count"] == 1
-        assert single[0]["label"] == "keep"
+        # a is in the western tile; b and c share a cell in the eastern one.
+        assert [(f["source_pk"], f["point_count"]) for f in features(model.objects.all(), 1)] == [("a", 1)]
+        east = features(model.objects.all(), 2)
+        assert [(f["source_pk"], f["point_count"], f["cluster"]) for f in east] == [(None, 2, True)]
+        single = features(model.objects.filter(label="keep"), 2)
+        assert [(f["source_pk"], f["point_count"], f["label"]) for f in single] == [("b", 1, "keep")]
 
         polygon = {"type": "Polygon", "coordinates": [[[0, 9], [1, 9], [1, 11], [0, 11], [0, 9]]]}
         spatial_filter = {"op": "s_intersects", "args": [{"property": "geometry"}, polygon]}

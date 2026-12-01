@@ -170,11 +170,10 @@ def test_tile_clustering_uses_configured_zoom_and_radius(settings, monkeypatch) 
     from unittest.mock import MagicMock
 
     from samplesift.django.api import _mvt
-    from samplesift.django.constants import WEB_MERCATOR_INITIAL_RESOLUTION
 
     settings.SAMPLESIFT_CLUSTER_MAX_ZOOM = 2
     settings.SAMPLESIFT_CLUSTER_RADIUS_PIXELS = 9
-    monkeypatch.setattr("samplesift.django.api._tile_polygon", lambda *args: object())
+    monkeypatch.setattr("samplesift.django.api._tile_polygon", lambda *args, **kwargs: object())
     monkeypatch.setattr(registry, "target_database", lambda: "configured")
     connection = MagicMock(vendor="postgresql")
     connection.ops.quote_name.side_effect = lambda value: value
@@ -182,17 +181,19 @@ def test_tile_clustering_uses_configured_zoom_and_radius(settings, monkeypatch) 
     cursor.fetchone.return_value = (b"tile",)
     monkeypatch.setattr("samplesift.django.api.connections", {"configured": connection})
     query = MagicMock()
-    query.order_by.return_value = query
-    query.values.return_value.query.sql_with_params.return_value = ("SELECT 1", [])
-    query.filter.return_value.values.return_value.query.sql_with_params.return_value = ("SELECT 1", [])
+    for values in (
+        query.filter.return_value.order_by.return_value.values,
+        query.filter.return_value.model._base_manager.order_by.return_value.values,
+        query.filter.return_value.values,
+    ):
+        values.return_value.query.sql_with_params.return_value = ("SELECT 1", [])
 
     assert _mvt(ApiSampleCollection, query, 2, 0, 0) == b"tile"
-    sql, params = cursor.execute.call_args.args
-    assert "ST_ClusterDBSCAN" in sql
-    assert params[0] == WEB_MERCATOR_INITIAL_RESOLUTION / 4 * 9
+    # 9 px rounds to 8 px cells: 64 along a 512 px tile, 256 across zoom 2.
+    assert "LEAST(floor(px), 255)" in cursor.execute.call_args.args[0]
 
     _mvt(ApiSampleCollection, query, 3, 0, 0)
-    assert "ST_ClusterDBSCAN" not in cursor.execute.call_args.args[0]
+    assert "floor(px)" not in cursor.execute.call_args.args[0]
 
 
 def test_cluster_radius_uses_512_pixel_vector_tiles() -> None:
