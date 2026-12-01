@@ -495,21 +495,20 @@ def _clusters_sql(
     side = 2**z * cells
     size = 2 * WEB_MERCATOR_ORIGIN_SHIFT / side
     member_fields = ", ".join(f"member.{quote(field)}" for field in fields)
-    # The fence transforms each point once. Points outside the Web Mercator grid
-    # belong to no tile; points on its east or south edge belong to the last cell.
-    # A single point's fields come from its row, so large cells aggregate no arrays.
-    sql = f"""WITH projected AS MATERIALIZED (
-        SELECT source.source_pk, ST_Transform(source.geometry, {WEB_MERCATOR_SRID}) AS point
+    # EPSG:3857 is spherical Mercator, so a formula replaces ST_Transform; PROJ would
+    # otherwise be initialised again in every parallel worker of every tile query.
+    # Points beyond its latitude limit belong to no tile, and points on the grid's
+    # east or south edge belong to the last cell. A single point's fields come from
+    # its row, so large cells aggregate no arrays.
+    x = f"ST_X(source.geometry) * {WEB_MERCATOR_ORIGIN_SHIFT / 180}"
+    y = f"ln(tan(radians(45 + ST_Y(source.geometry) / 2))) * {WEB_MERCATOR_ORIGIN_SHIFT / math.pi}"
+    limit = math.degrees(math.atan(math.sinh(math.pi)))
+    sql = f"""WITH cells AS (
+        SELECT LEAST(GREATEST(floor(({x} + {WEB_MERCATOR_ORIGIN_SHIFT}) / {size}), 0), {side - 1})::bigint AS cx,
+            LEAST(GREATEST(floor(({WEB_MERCATOR_ORIGIN_SHIFT} - {y}) / {size}), 0), {side - 1})::bigint AS cy,
+            count(*) AS point_count, avg({x}) AS x, avg({y}) AS y, min(source.source_pk) AS member
         FROM ({points_sql}) AS source
-    ), placed AS (
-        SELECT source_pk, point,
-            (ST_X(point) + {WEB_MERCATOR_ORIGIN_SHIFT}) / {size} AS px,
-            ({WEB_MERCATOR_ORIGIN_SHIFT} - ST_Y(point)) / {size} AS py
-        FROM projected
-    ), cells AS (
-        SELECT LEAST(floor(px), {side - 1})::bigint AS cx, LEAST(floor(py), {side - 1})::bigint AS cy,
-            count(*) AS point_count, avg(ST_X(point)) AS x, avg(ST_Y(point)) AS y, min(source_pk) AS member
-        FROM placed WHERE px >= 0 AND px <= {side} AND py >= 0 AND py <= {side}
+        WHERE ST_Y(source.geometry) BETWEEN {-limit} AND {limit}
         GROUP BY 1, 2
     ), clusters AS (
         SELECT {member_fields}, cells.point_count > 1 AS cluster, cells.point_count,

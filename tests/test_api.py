@@ -190,10 +190,10 @@ def test_tile_clustering_uses_configured_zoom_and_radius(settings, monkeypatch) 
 
     assert _mvt(ApiSampleCollection, query, 2, 0, 0) == b"tile"
     # 9 px rounds to 8 px cells: 64 along a 512 px tile, 256 across zoom 2.
-    assert "LEAST(floor(px), 255)" in cursor.execute.call_args.args[0]
+    assert ", 255)::bigint AS cx" in cursor.execute.call_args.args[0]
 
     _mvt(ApiSampleCollection, query, 3, 0, 0)
-    assert "floor(px)" not in cursor.execute.call_args.args[0]
+    assert "AS cx" not in cursor.execute.call_args.args[0]
 
 
 def test_cluster_radius_uses_512_pixel_vector_tiles() -> None:

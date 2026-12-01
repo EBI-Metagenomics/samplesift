@@ -147,34 +147,20 @@ def test_sync_schema_warms_empty_query_tiles(warm_registry, settings, monkeypatc
 
 
 @pytest.mark.django_db(transaction=True)
-def test_cluster_query_transforms_each_matching_point_once(warm_registry) -> None:
-    """Reuse projected coordinates for clustering and centroid calculation."""
+def test_cluster_centroids_match_postgis_web_mercator(warm_registry) -> None:
+    """The tile query's projection formula agrees with ST_Transform to EPSG:3857."""
     from samplesift.django.api import _clusters_sql
 
     model = warm_registry
     call_command("samplesift_sync_schema", no_warm_cache=True)
     _populate(model)
-    query = model.objects.filter(label="l0")
-    sql, params = _clusters_sql(WarmCollection, query, 3)
+    sql, params = _clusters_sql(WarmCollection, model.objects.all(), 3)
     with connection.cursor() as cursor:
-        cursor.execute("CREATE TEMP TABLE transform_calls (called integer)")
-        cursor.execute("""
-            CREATE FUNCTION pg_temp.count_transform(point geometry, srid integer)
-            RETURNS geometry LANGUAGE plpgsql VOLATILE AS $$
-            BEGIN
-                INSERT INTO transform_calls VALUES (1);
-                RETURN ST_Transform(point, srid);
-            END $$
-        """)
-        try:
-            cursor.execute(
-                sql.replace("ST_Transform", "pg_temp.count_transform")
-                + " SELECT sum(ST_X(centroid)) FROM clusters",
-                params,
-            )
-            cursor.fetchone()
-            cursor.execute("SELECT count(*) FROM transform_calls")
-            assert cursor.fetchone()[0] == query.count()
-        finally:
-            cursor.execute("DROP FUNCTION pg_temp.count_transform(geometry, integer)")
-            cursor.execute("DROP TABLE transform_calls")
+        cursor.execute(
+            sql + " SELECT count(*), max(ST_Distance(clusters.centroid, ST_Transform(point.geometry, 3857)))"
+            f' FROM clusters JOIN "{model._meta.db_table}" AS point USING (source_pk)',
+            params,
+        )
+        singles, error = cursor.fetchone()
+    assert singles > 0
+    assert error < 1e-6

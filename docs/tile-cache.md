@@ -194,7 +194,7 @@ million tiles. Prewarming instead runs **one statement per zoom** over the whole
 collection:
 
 ```
-rows ──► project once ──► cell (cx, cy) at zoom z ──► one row per cell
+rows ──► Web Mercator ──► cell (cx, cy) at zoom z ──► one row per cell
                                                        (fields, point_count,
                                                         cluster_id, centroid, tx, ty)
         ┌──────────────────────────────────────────────────────┘
@@ -204,10 +204,11 @@ ST_AsMVTGeom(centroid, ST_TileEnvelope(z, tx, ty))
 GROUP BY (tx, ty) ──► ST_AsMVT(... ORDER BY cluster_id) ──► (version, x, y, bytes)
 ```
 
-- **Projection.** Matching rows are projected to Web Mercator once per statement.
-  Cell assignment and centroids share that projection.
-- **Clustering.** The `projected`, `placed`, `cells` and `clusters` CTEs are produced by
-  the same function (`_clusters_sql`) that on-demand tiles use. The two paths therefore
+- **Projection.** Web Mercator (EPSG:3857) is spherical Mercator, so the query
+  computes it from longitude and latitude with the formula instead of `ST_Transform`.
+  Otherwise every parallel worker of every tile query would initialise PROJ again.
+  An integration test checks that the two agree.
+- **Clustering.** The `cells` and `clusters` CTEs are produced by the same function (`_clusters_sql`) that on-demand tiles use. The two paths therefore
   cannot disagree about membership, properties or cluster IDs. An on-demand tile reads
   the points in its bounds, widened by one MVT pixel, and keeps the cells whose owning
   tile is the requested one.
