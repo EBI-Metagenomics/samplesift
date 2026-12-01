@@ -9,8 +9,12 @@ task bench:up                  # tuned PostGIS + collection schema (separate vol
 task bench:load ROWS=1000000   # replace the collection with synthetic points
 task bench:run                 # time every filter and zoom; prints a table
 task bench:run -- --filters none,polygon --zooms 0,8 --timeout 60
-task bench:down
+task bench:down                # keeps the data; add -- --volumes to delete it
 ```
+
+At 10M rows the load takes about 2.5 minutes and the database volume grows to about
+3 GB. Check the free space in the Docker VM first: a full disk stops Postgres
+mid-load.
 
 The stack reuses the OBIS example image under its own Compose project
 (`samplesift-bench`), so the development database is never touched. Scripts run

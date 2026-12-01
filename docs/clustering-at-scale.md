@@ -6,6 +6,84 @@ approach, the plan, and a log of what has been tested, kept, or discarded and wh
 [Tile benchmarks](../benchmarks/README.md) explains how to reproduce the
 measurements.
 
+## Status and where to start
+
+Work stopped on 2026-12-01 after plan steps 1 and 2 and the `CLUSTER` half of step 3.
+The branch is experimental and is not ready to merge.
+
+**What the branch changes:**
+
+- DBSCAN is replaced by grid clusters per tile: `_clusters_sql`, `_mvt` and
+  `_zoom_tiles` in `src/samplesift/django/api.py`. The behaviour is described in
+  [Tile cache](tile-cache.md#cluster-once-per-zoom).
+- `cluster_id` is now the text `'z/cx/cy'` of the tile's grid cell.
+- The tile cache key names the clustering method (`src/samplesift/django/cache.py`).
+- The benchmark harness lives in `benchmarks/` and the `bench:*` tasks.
+- `task test:docker` runs the tests in containers.
+
+**Where it stands at 10M rows:**
+
+- With the category, numeric range and polygon filters, viewports meet the 2 s
+  target at zoom 0, and from zoom 4 up except the polygon filter at zooms 4 and 6.
+- At zoom 2, only the category filter meets it.
+- The date and combined filters were not rerun after the last two changes.
+- Unfiltered tiles from zoom 8 up meet the 200 ms target on demand.
+- Unfiltered tiles below zoom 8 depend on prewarming, which has not been measured at
+  10M.
+
+The [experiment log](#experiment-log) has the numbers.
+
+**Before deploying any of this:**
+
+- Prewarming still builds every non-empty tile up to `SAMPLESIFT_CLUSTER_MAX_ZOOM`,
+  14 by default. At 10M rows that is millions of tiles, so cap it first (step 4).
+- `parallel_setup_cost = 200000` is set only in the benchmark database. Without it,
+  small tiles are 5 to 8 times slower.
+- Nobody has looked at the grid clusters on a map yet (step 5).
+
+**To reproduce,** with about 5 GB free in the Docker VM
+(`colima ssh -- df -h /var/lib/docker`):
+
+```sh
+task test:docker                       # 135 passed, 1 skipped (needs Node)
+task bench:up
+task bench:load ROWS=10000000          # about 2.5 min; the volume grows to 3 GB
+task bench:run -- --filters category,range,polygon,none --zooms 0,2,4,6,8,10
+task bench:down -- --volumes           # also deletes the benchmark data
+```
+
+**Next steps, in order:**
+
+1. **Look at the clusters (plan step 5).** This is the cheapest step and decides
+   whether the grid approach is acceptable at all.
+   - Run `task backend:up` and open http://127.0.0.1:8002. It serves the OBIS map
+     without reloading, so restart it after changing `src/`.
+   - The example sets a 16 px radius, so its cells are 16 px. Compare that with 32 px,
+     the library default, and with 64 px.
+   - Decide whether neighbouring cells should merge.
+2. **Cap and measure prewarming (plan step 4).**
+   - Add a setting for the highest prewarmed zoom, about 8, separate from
+     `SAMPLESIFT_CLUSTER_MAX_ZOOM`.
+   - At 10M rows, time `_zoom_tiles` for each zoom and add up the tile bytes. The
+     example's Redis is capped at 256 MB with LRU eviction, so its memory use
+     understates the size of a full set.
+   - This decides whether unfiltered tiles at zooms 0 to 7 meet the 200 ms target.
+3. **Store a Morton key and Web Mercator coordinates (option 3)** if the filtered
+   misses at zooms 2 to 6 still matter.
+   - The current cost is proportional to the points in a tile's bounds. Tiles with
+     a million or more points take 0.5 to 2.2 s each.
+   - Stored generated columns could avoid touching the write paths. A BRIN index needs
+     the table sorted by the key after each bulk load; a B-tree does not.
+   - The [reference measurements](#reference-measurements) suggest the gain: a
+     1.63M-point tile took 0.30 s there.
+4. **Pre-bucketed cube (plan step 6),** only if many concurrent users filter at low
+   zoom.
+
+Open questions:
+
+- Should the docs recommend `parallel_setup_cost` to deployments?
+- Should `CLUSTER` be tried again when a collection does not fit in memory?
+
 ## Goal and constraints
 
 Serve clustered tiles for collections of 10M points, filtered or not, within these
@@ -136,8 +214,9 @@ number of points. A cell with one point keeps that point and its fields, as toda
   the filtered points, so none of the relaxations is needed.
 - **A tile's cost depends on the points inside it,** as long as the query can read
   those rows without touching the rest of the table.
-- **`cluster_id` can be an integer** built from the level and the cell, instead of
-  `md5(min(source_pk))`.
+- **`cluster_id` comes from the cell,** as `'z/cx/cy'` text, instead of
+  `md5(min(source_pk))`. It stays a string, so the tile's property types do not
+  change.
 
 There are three ways to read only the tile's rows, from the simplest to the most
 work:
@@ -154,9 +233,10 @@ work:
      where `p` interleaves the bits of x and y.
    - The cell is `key >> 2(30 - z - k)`.
 
-The zoom 0 tile still covers the whole collection. Unfiltered low-zoom tiles stay
-fast because they are prewarmed, with prewarming capped at about zoom 8. A table of
-precomputed counts per cell is the fallback if the cache evicts those tiles.
+The zoom 0 tile still covers the whole collection. Unfiltered low-zoom tiles are
+meant to stay fast through prewarming, capped at about zoom 8 (plan step 4, not yet
+done). A table of precomputed counts per cell is the fallback if the cache evicts
+those tiles.
 
 ### Reference measurements
 
@@ -198,10 +278,11 @@ a target unmet.
    while the table fits in memory; per-row costs and parallel workers were the
    bottleneck instead, see the log. The Morton key is still open, for dense tiles.
 4. **Cap prewarming** at a configurable zoom, about 8, and measure prewarm time and
-   cache size at 10M.
+   cache size at 10M. Not started.
 5. **Check the result visually** in the development UI. Choose the cell size (32 or
    64 px) and decide whether neighbouring cells within a parent cell should merge
-   when their centroids are closer than the cluster radius.
+   when their centroids are closer than the cluster radius. Not started; do this
+   before step 4, since it decides whether the approach stays.
 6. **Only if concurrent users push low-zoom filtered tiles past the targets,** add the
    pre-bucketed cube described under the options not pursued.
 

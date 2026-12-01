@@ -54,9 +54,9 @@ tasks:
       - '{{.BENCH_COMPOSE}} run --rm --no-deps --entrypoint python app /app/benchmarks/run.py --label "$(git rev-parse --abbrev-ref HEAD)@$(git rev-parse --short HEAD)" {{.CLI_ARGS}}'
 
   bench:down:
-    desc: Stop the benchmark stack; preserve its database volume
+    desc: Stop the benchmark stack; preserve its database volume unless passed -- --volumes
     cmds:
-      - '{{.BENCH_COMPOSE}} down'
+      - '{{.BENCH_COMPOSE}} down {{.CLI_ARGS}}'
 
   frontend:setup:
     desc: Install frontend dependencies from the npm lockfile
