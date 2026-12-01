@@ -2,6 +2,7 @@ version: '3'
 
 vars:
   BACKEND_COMPOSE: docker compose --project-name samplesift-ui-dev -f examples/obis/compose.yml -f examples/obis/compose.dev.yml
+  BENCH_COMPOSE: docker compose --project-name samplesift-bench -f examples/obis/compose.yml -f examples/obis/compose.dev.yml -f benchmarks/compose.yml
 
 tasks:
   dev:
@@ -33,6 +34,29 @@ tasks:
     desc: Follow local OBIS backend logs
     cmds:
       - '{{.BACKEND_COMPOSE}} logs --follow {{.CLI_ARGS}}'
+
+  bench:up:
+    desc: Start the tuned benchmark PostGIS and create the collection schema
+    cmds:
+      - '{{.BENCH_COMPOSE}} up --detach --wait db'
+      - '{{.BENCH_COMPOSE}} run --rm --build --no-deps --entrypoint sh app -c "python manage.py migrate --noinput && python manage.py samplesift_sync_schema --no-warm-cache"'
+
+  bench:load:
+    desc: Replace the benchmark collection with ROWS synthetic points
+    requires:
+      vars: [ROWS]
+    cmds:
+      - '{{.BENCH_COMPOSE}} exec -T db psql -U obis -d obis -v rows={{.ROWS}} -f - < benchmarks/generate.sql'
+
+  bench:run:
+    desc: Time uncached tiles for the loaded benchmark rows (pass script options after --)
+    cmds:
+      - '{{.BENCH_COMPOSE}} run --rm --no-deps --entrypoint python app /app/benchmarks/run.py --label "$(git rev-parse --abbrev-ref HEAD)@$(git rev-parse --short HEAD)" {{.CLI_ARGS}}'
+
+  bench:down:
+    desc: Stop the benchmark stack; preserve its database volume
+    cmds:
+      - '{{.BENCH_COMPOSE}} down'
 
   frontend:setup:
     desc: Install frontend dependencies from the npm lockfile
@@ -142,6 +166,11 @@ tasks:
       - uv version --bump {{.BUMP}}
       - cd frontend && npm version "$(uv version --short)" --workspace @microbiome-informatics/samplesift --no-git-tag-version
       - echo "Bumped to $(uv version --short)"
+
+  test:docker:
+    desc: Run the Django and PostGIS tests in Docker, without host GDAL
+    cmds:
+      - docker compose --profile tests run --rm --build tests uv run --locked --extra django pytest --ignore=tests/test_jupyter.py --ignore=tests/test_obis_fixture.py {{.CLI_ARGS}}
 
   hooks:install:
     desc: Install the Git pre-commit hook

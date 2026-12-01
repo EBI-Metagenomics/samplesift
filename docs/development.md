@@ -27,6 +27,19 @@ uv run --locked pre-commit run --all-files
 The hook configuration pins Ruff 0.17.3 and Biome 2.5.13.
 The first run downloads their hook environments and requires network access.
 
+## Tests in Docker
+
+GeoDjango needs the GDAL, GEOS and PROJ libraries. Without them on the host, run the
+Django and PostGIS suite in a container against the root Compose PostGIS service:
+
+```sh
+task test:docker
+task test:docker -- tests/integration/test_tile_clustering.py -x
+```
+
+The container keeps its virtual environment in a Docker volume, not in the checkout.
+Node.js is not installed, so the browser-script test is skipped.
+
 ## Continuous integration
 
 `lint.yml` runs Ruff and Biome on every pull request. Tests are split into three

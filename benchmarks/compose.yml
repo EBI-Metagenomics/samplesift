@@ -1,0 +1,28 @@
+# Overrides the OBIS example for tile benchmarks; see benchmarks/README.md.
+services:
+  db:
+    # Server-like settings sized for an 8-CPU, 16 GiB Docker VM. The image
+    # defaults (128MB shared_buffers, 4MB work_mem) would penalise every approach.
+    command:
+      - postgres
+      - -c
+      - shared_buffers=4GB
+      - -c
+      - effective_cache_size=10GB
+      - -c
+      - work_mem=128MB
+      - -c
+      - maintenance_work_mem=2GB
+      - -c
+      - max_parallel_workers_per_gather=4
+      - -c
+      - random_page_cost=1.1
+    # Parallel query allocates dynamic shared memory in /dev/shm (64MB by default).
+    shm_size: 2gb
+  app:
+    environment:
+      PYTHONPATH: /app/src:/app/examples/obis
+      DJANGO_SETTINGS_MODULE: obis_example.settings
+    # Relative paths resolve from examples/obis, the first compose file's directory.
+    volumes:
+      - ../../benchmarks:/app/benchmarks

@@ -12,3 +12,24 @@ services:
       interval: 5s
       timeout: 5s
       retries: 10
+  tests:
+    # Started only by `task test:docker`.
+    profiles: [tests]
+    build: tests
+    environment:
+      POSTGRES_HOST: postgis
+      POSTGRES_PORT: "5432"
+      # Keep the Linux virtualenv out of the host checkout.
+      UV_PROJECT_ENVIRONMENT: /venv
+      UV_LINK_MODE: copy
+    volumes:
+      - .:/app
+      - test-venv:/venv
+      - uv-cache:/root/.cache/uv
+    working_dir: /app
+    depends_on:
+      postgis:
+        condition: service_healthy
+volumes:
+  test-venv:
+  uv-cache:
