@@ -107,6 +107,7 @@ See [Jupyter setup and limits](docs/jupyter.md) for widget configuration and Pyt
 | Python dependencies, Git hooks, and lint | [Development checks](docs/development.md) |
 | Component package validation and publishing | [Frontend release guide](docs/frontend-release.md) |
 | Longer-term design | [Spatial collection architecture](docs/spatial-collection-architecture.md) |
+| Scaling clustered tiles to 10M points (experimental) | [Clustering at scale](docs/clustering-at-scale.md) |
 
 ## Development
 

@@ -2,6 +2,7 @@
 
 Times uncached clustered tiles over synthetic collections of any size, so clustering
 approaches can be compared on the same data and viewports.
+[Clustering at scale](../docs/clustering-at-scale.md) records the results and decisions.
 
 ```sh
 task bench:up                  # tuned PostGIS + collection schema (separate volume)
