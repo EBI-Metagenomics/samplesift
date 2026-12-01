@@ -122,8 +122,10 @@ filtered rows, or ahead of time, for a fixed set of dimensions.
 
 ## Chosen approach: grid clusters per tile
 
-Divide each tile into 2^k × 2^k cells (k = 3 gives 64 px cells in a 512 px tile) and
-group the matching points in the tile by cell. Each cell with more than one point
+Divide each tile into 2^k × 2^k cells and group the matching points in the tile by
+cell. The cell size is `SAMPLESIFT_CLUSTER_RADIUS_PIXELS` rounded, on a logarithmic
+scale, to a power of two: the default 40 px radius gives 32 px cells, 16 × 16 per
+512 px tile. Each cell with more than one point
 becomes a cluster placed at the centroid of its points, with `point_count` set to the
 number of points. A cell with one point keeps that point and its fields, as today.
 
@@ -181,7 +183,9 @@ Each step has a decision attached, and a step runs only if the one before it lea
 a target unmet.
 
 1. **Load 10M rows** into the benchmark database (`task bench:load ROWS=10000000`).
-2. **Grid clusters on the existing GiST index (option 1).**
+   Done.
+2. **Grid clusters on the existing GiST index (option 1).** Done; targets unmet at
+   zooms 2 to 6, see the log.
    - Replace the DBSCAN query in `_clusters_sql` and `_zoom_tiles`, keeping the
      tile's properties (`cluster`, `point_count`, `cluster_id`, and fields for single
      points).
@@ -235,3 +239,40 @@ a target unmet.
 - Result: only raw tiles above zoom 14 meet the targets.
 - Decision: no 10M run on `main`. Proceed with grid clusters per tile, then add
   physical ordering only if the measurements require it.
+
+### 2026-12-01: grid clusters on the GiST index (option 1), 10M rows
+
+- `_clusters_sql` groups points into cells and keeps the cells of the requested
+  tile. On-demand tiles read only the points in the tile's bounds, widened by one MVT
+  pixel, through the existing GiST index. Prewarming groups the whole collection once
+  per zoom. Singletons fetch their fields by primary key, because `any_value()`
+  needs PostgreSQL 16.
+- Tests: 135 passed, 1 skipped. New test: at every zoom, each point is counted once,
+  in a tile that shows its cluster.
+- Results at 10M rows (code at `1611914`), with the z0 tile and the sum of the 12
+  viewport tiles at each zoom:
+
+  | Filter | Matches | z0 tile | z2 | z4 | z6 | z8 | z10 | Slowest tile, z2–z6 |
+  | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+  | none | 10,000,000 | 8.16 s | 10.65 s | 3.57 s | 3.76 s | 1.57 s | 1.01 s | 2.02 s |
+  | category | 599,618 | 0.99 s | 3.28 s | 1.49 s | 1.22 s | 1.10 s | 0.07 s | 0.83 s |
+  | numeric range | 2,062,854 | 1.78 s | 6.20 s | 2.39 s | 1.85 s | 1.07 s | 1.02 s | 0.86 s |
+  | date range | 384,749 | 0.80 s | 2.88 s | 1.48 s | 1.11 s | 1.10 s | 0.06 s | 0.39 s |
+  | polygon | 1,554,038 | 1.47 s | 4.52 s | 3.18 s | 3.14 s | 1.54 s | 0.15 s | 1.44 s |
+  | combined | 207,909 | 0.75 s | 3.66 s | 1.90 s | 1.39 s | 1.06 s | 0.08 s | 0.75 s |
+
+  From zoom 12 up, every viewport takes at most 0.05 s. For comparison, `main` needed
+  11.3 s for the zoom 8 category viewport at 1M rows; this takes 1.10 s at 10M.
+- Filtered viewports meet the 2 s target at zoom 0 and from zoom 8 up. They miss at
+  zoom 2 for every filter, and at zooms 4 to 6 for the range and polygon filters.
+  Unfiltered tiles from zoom 8 up meet the 200 ms target on demand. Lower zooms rely
+  on prewarming, because the unfiltered zoom 0 tile takes 8.2 s.
+- `EXPLAIN (ANALYZE, BUFFERS)` shows two costs:
+  - Rows are scattered. A zoom 8 tile's 61,401 points sit on 22,936 heap pages, so
+    a dense tile reads about one page per point.
+  - Parallel workers slow small tiles down. The same zoom 8 category tile takes 89 ms
+    with 4 workers and 32 ms with none; a zoom 10 unfiltered tile takes 32 ms with a
+    worker and 10 ms without. JIT plays no part: timings are the same with it off.
+- Decision: physically order the table (step 3, starting with `CLUSTER`), then
+  revisit parallel workers, since reading fewer pages lowers the cost the planner
+  estimates.

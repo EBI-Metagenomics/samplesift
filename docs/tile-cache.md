@@ -186,48 +186,41 @@ The same cache requirement and `--no-warm-cache` option apply.
 
 ### Cluster once per zoom
 
-An on-demand clustered tile runs `ST_ClusterDBSCAN` over the whole filtered
-collection, because clusters can cross tile edges. Warming tile by tile would repeat
-that once per tile; at zoom 14 there are about 268 million tiles. Prewarming instead
-runs **one statement per zoom**:
+Clusters are grid cells that subdivide tiles (see
+[tile clustering](django-collections.md#spatial-query-api)), so every cluster belongs to
+exactly one tile. An on-demand tile groups only the points near its bounds. Warming
+tile by tile would still issue one query per tile, and at zoom 14 there are about 268
+million tiles. Prewarming instead runs **one statement per zoom** over the whole
+collection:
 
 ```
-filtered rows ──► ST_ClusterDBSCAN (eps = radius at z) ──► one row per cluster
-                                                            (fields, point_count,
-                                                             cluster_id, centroid)
-        ┌───────────────────────────────────────────────────────────┘
+rows ──► project once ──► cell (cx, cy) at zoom z ──► one row per cell
+                                                       (fields, point_count,
+                                                        cluster_id, centroid, tx, ty)
+        ┌──────────────────────────────────────────────────────┘
         ▼
-candidate tiles per centroid ──► ST_AsMVTGeom(centroid, ST_TileEnvelope(z, tx, ty))
-        │                         drop NULL (centroid not in that tile)
+ST_AsMVTGeom(centroid, ST_TileEnvelope(z, tx, ty))
         ▼
 GROUP BY (tx, ty) ──► ST_AsMVT(... ORDER BY cluster_id) ──► (version, x, y, bytes)
 ```
 
-- **Projection.** Matching rows and their projected coordinates are materialized once per statement.
-  Clustering and centroid calculation share that projection.
-  Spatial selection precedes the stable source-key sort.
-  The internal zoom builder can restrict output to requested tile coordinates.
-  That restriction preserves whole-filtered-collection memberships.
-- **Clustering.** The `filtered`, `grouped` and `clusters` CTEs are produced by the same
-  function (`_clusters_sql`) that on-demand tiles use. The two paths therefore cannot
-  disagree about membership, properties or cluster IDs.
-- **Candidate tiles.** For a centroid at Web Mercator `(X, Y)` and tile size
-  `s = 2 · 20037508.342789244 / 2^z`, the fractional tile column is
-  `fx = (X + 20037508.342789244) / s` and the row is
-  `fy = (20037508.342789244 − Y) / s`. The candidates are every integer from
-  `floor(f − 1/4096)` to `floor(f + 1/4096)` on each axis, clamped to the tile grid.
-  - This is usually one tile.
-  - A centroid within one MVT pixel of a tile edge is offered to both neighbours.
-    `ST_AsMVTGeom` snaps to the 4096 grid, so a centroid up to half a pixel past an
-    edge lands on it and belongs to both tiles.
-- **Exact selection.** `ST_AsMVTGeom` is then applied with each candidate tile's
-  envelope, exactly as for an on-demand tile, and returns NULL for tiles that would not
-  contain the feature. The candidates only have to *include* the right tiles; PostGIS
-  decides the final set.
+- **Projection.** Matching rows are projected to Web Mercator once per statement.
+  Cell assignment and centroids share that projection.
+- **Clustering.** The `projected`, `placed`, `cells` and `clusters` CTEs are produced by
+  the same function (`_clusters_sql`) that on-demand tiles use. The two paths therefore
+  cannot disagree about membership, properties or cluster IDs. An on-demand tile reads
+  the points in its bounds, widened by one MVT pixel, and keeps the cells whose owning
+  tile is the requested one.
+- **Owning tile.** With `c` cells along a tile side, the cell `(cx, cy)` belongs to tile
+  `(cx / c, cy / c)`. A centroid lies inside its cell, so it lies inside that tile.
+  Points on the grid's east or south edge go to the last cell; points beyond the Web
+  Mercator latitude limit belong to no tile. The internal zoom builder can restrict
+  output to requested tile coordinates.
 - **Deterministic bytes.** Both paths aggregate features `ORDER BY cluster_id`, so a
   prewarmed tile is byte-identical to the tile the request path would build. The
-  integration test `tests/integration/test_tile_warm.py` checks this for every tile
-  through zoom 3, including centroids on tile edges.
+  integration tests in `tests/integration/test_tile_warm.py` check this for every tile
+  through zoom 3, including points on tile edges, and check that every point is counted
+  in exactly one tile.
 - **Consistent version.** The same statement selects the collection version. The
   version and the tiles therefore come from one snapshot, and the tiles are stored under
   exactly the version they reflect. No long-running transaction is needed.
@@ -238,10 +231,10 @@ Each zoom's statement runs through a server-side cursor (`chunked_cursor()`), so
 are streamed rather than loaded at once. They are written with `cache.set_many()` in
 batches of 500, with no expiry.
 
-The database's memory use is that of clustering the whole collection once. Python's
+The database's memory use is that of grouping the whole collection once. Python's
 memory use is bounded by the batch size.
 
-The run takes roughly `SAMPLESIFT_CLUSTER_MAX_ZOOM + 1` full-collection clustering
+The run takes roughly `SAMPLESIFT_CLUSTER_MAX_ZOOM + 1` full-collection grouping
 passes (15 by default), plus the time to encode and transfer the non-empty tiles. At
 high zooms, the cost is dominated by the number of non-empty tiles.
 

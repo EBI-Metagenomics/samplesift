@@ -327,19 +327,16 @@ Each API collection has discovery and two static `QUERY` endpoints:
 - `GET /samplesift/collections/{api_name}/queryables` returns a JSON Schema document
   describing public queryables and their supported operators.
 - `QUERY /samplesift/collections/{api_name}/tiles/{z}/{x}/{y}` returns a Mapbox Vector Tile.
-  By default, through zoom 14 it groups filtered points by proximity in Web Mercator using
-  PostGIS DBSCAN with a 40-pixel distance and a minimum of one point. Connected
-  chains of nearby points form one cluster, so a cluster can span more than 40
-  pixels. Clustering considers the entire filtered collection before selecting
-  cluster centroids for a tile, ensuring adjacent tiles agree on membership. This
-  can be expensive for large collections. Each query materializes the matching points
-  and their Web Mercator projection once, before the ordered clustering window.
-  Centroids reuse those projected coordinates.
-  Ordering from the input queryset is discarded; clustering retains stable source-key ordering.
-  This permits spatial filtering before sorting and prevents duplicate coordinate transformations.
-  An uncached single-tile request still clusters the whole filtered collection.
-  By default, at zoom 15 and above it returns
-  individual points. Cluster IDs depend on membership and are not permanent.
+  By default, through zoom 14 it groups filtered points into square grid cells that
+  subdivide the tile. The cell size is the cluster radius rounded, on a logarithmic
+  scale, to a power of two that divides a 512-pixel tile: 32 pixels for the default
+  40-pixel radius, so 16 × 16 cells per tile. Each cell with several points becomes one cluster at the
+  centroid of its points; a cell with one point returns that record. Cells never
+  cross tile edges, so every cluster belongs to exactly one tile, and a tile reads
+  only the points inside its bounds. Two nearby points on either side of a cell edge
+  stay in separate clusters. By default, at zoom 15 and above it returns individual
+  points. A cluster ID names its zoom and cell (`z/cx/cy`); its members depend on the
+  filter.
 - `QUERY /samplesift/collections/{api_name}/results` returns individual rows selected only by the body
   filters, ordering, and pagination; it is independent of map bounds.
 
@@ -478,8 +475,8 @@ standard API behavior.
 | `SAMPLESIFT_CACHE_TIMEOUT` | 3600 | Positive integer, in seconds |
 
 Filter depth starts at zero; the node limit counts all objects, arrays, and
-scalar values in the expression. The clustering radius is measured in pixels;
-clustering applies through the configured maximum zoom, inclusive. Increasing
+scalar values in the expression. The clustering radius is measured in pixels and
+rounded to a power-of-two cell size; clustering applies through the configured maximum zoom, inclusive. Increasing
 filter or page limits can increase resource use.
 
 Vector tiles are cached only when the application explicitly configures Django's
