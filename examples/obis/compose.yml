@@ -1,5 +1,6 @@
 services:
   db:
+    shm_size: 1gb
     image: postgis/postgis:16-3.4
     environment:
       POSTGRES_DB: obis
@@ -14,7 +15,7 @@ services:
       retries: 20
   redis:
     image: redis:7-alpine
-    # Prewarmed tiles never expire; evict the least recently used keys instead.
+    # Bound cached MVT storage; evict the least recently used keys.
     command: ["redis-server", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru"]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]

@@ -704,3 +704,36 @@ test('date-time calendar applies UTC timestamp filters to results and tiles', as
   await expect(first.getByTestId('collection-count')).toHaveText('3 records');
   await expect.poll(() => tiles.some(query => JSON.stringify(query.filter) === JSON.stringify(filter))).toBe(true);
 });
+
+test('fixed hierarchy retains zero-count clusters and greys their original layout', async ({ page }, testInfo) => {
+  const { first, queries } = await open(page);
+  const base = readFileSync(new URL('./fixtures/hierarchy-base.mvt', import.meta.url));
+  const filtered = readFileSync(new URL('./fixtures/hierarchy-filtered.mvt', import.meta.url));
+  await page.route('**/samplesift/collections/occurrences/queryables', route => route.fulfill({
+    json: { ...queryables, 'x-samplesift-clustering': 'fixed-hierarchy' },
+  }));
+  await page.route('**/samplesift/collections/occurrences/tiles/**', route => route.fulfill({
+    contentType: 'application/vnd.mapbox-vector-tile',
+    body: route.request().postDataJSON().filter ? filtered : base,
+  }));
+  await configureTileFixture(first, queries);
+  await expect(first).toContainText('grey clusters have no matches');
+  const features = () => first.locator('sample-sift-map').evaluate((element: TileTestMap) =>
+    element._map.queryRenderedFeatures({ layers: ['samplesift-collection-clusters'] })
+      .map(feature => ({ id: feature.properties.cluster_id, count: feature.properties.point_count,
+        total: feature.properties.total_count, geometry: feature.geometry }))
+      .sort((a, b) => String(a.id).localeCompare(String(b.id))));
+  await expect.poll(async () => (await features()).map(feature => feature.count)).toEqual([400, 100]);
+  const before = await features();
+  await applyDepth(first, '50');
+  await expect.poll(async () => (await features()).map(feature => feature.count)).toEqual([0, 1]);
+  const after = await features();
+  expect(after.map(({ count, ...rest }) => rest)).toEqual(before.map(({ count, ...rest }) => rest));
+  const paint = await first.locator('sample-sift-map').evaluate((element: TileTestMap) => ({
+    color: element._map.getPaintProperty('samplesift-collection-clusters', 'circle-color'),
+    radius: element._map.getPaintProperty('samplesift-collection-clusters', 'circle-radius'),
+  }));
+  expect(paint.color).toEqual(['case', ['==', ['get', 'is_match'], false], '#92999e', '#176d5c']);
+  expect(JSON.stringify(paint.radius)).toContain('total_count');
+  await first.screenshot({ path: testInfo.outputPath('hierarchy-zero-counts.png') });
+});

@@ -184,7 +184,8 @@ Geometry is declared as a WGS84 point copied from a source point or constructed
 from longitude/latitude. The result endpoint deliberately returns individual
 rows without a spatial bound by default; a CQL2 `s_intersects` filter can select
 points using a client-supplied polygon on either endpoint. The tile endpoint applies
-distance-based screen-space clustering through a documented maximum zoom. Map clients must use a custom `QUERY` tile adapter,
+prepared proximity clusters through a documented maximum zoom.
+Metadata filters update counts within the original groups, with fixed positions and zero-count context. Map clients must use a custom `QUERY` tile adapter,
 because stock tile URL sources issue `GET` requests only.
 
 A public query builder can remain document-oriented:

@@ -9,21 +9,21 @@ from django.db.backends.base.base import BaseDatabaseWrapper
 from django.db.backends.base.schema import BaseDatabaseSchemaEditor
 from django.db.models import Model
 
-from ...cache import tile_cache, version_ddl, warm_collection
+from ...cache import version_ddl
 from ...registry import registry
 
 
 class Command(BaseCommand):
     help = (
         "Create missing SampleSift collection tables, report schema drift, and "
-        "prewarm cached empty-query vector tiles."
+        "prepare proximity cluster hierarchies."
     )
 
     def add_arguments(self, parser: object) -> None:
         parser.add_argument(  # type: ignore[attr-defined]
             "--no-warm-cache",
             action="store_true",
-            help="Skip prewarming the tile cache.",
+            help="Skip preparing cluster hierarchies.",
         )
 
     def handle(self, *args: object, **options: object) -> None:
@@ -54,7 +54,7 @@ class Command(BaseCommand):
                     for sql, params in version_ddl(model._meta.db_table):
                         editor.execute(sql, params)
 
-        if not options["no_warm_cache"] and tile_cache() is not None:
+        if not options["no_warm_cache"]:
             self._warm(alias)
 
     def _ensure_indexes(
@@ -102,20 +102,11 @@ class Command(BaseCommand):
                     )
 
     def _warm(self, alias: str) -> None:
-        from ...api import _zoom_tiles
+        from ...hierarchy import build_hierarchy
 
         for collection in registry.api_collections:
-            query = registry.get_model(collection)._default_manager.using(alias).all()
-            counts = warm_collection(
-                collection,
-                lambda z, collection=collection, query=query: _zoom_tiles(
-                    collection, query, z
-                ),
-            )
-            self.stdout.write(
-                f"Warmed {sum(counts.values())} tiles for {collection.api_name()} "
-                f"(zoom 0-{max(counts)})"
-            )
+            result = build_hierarchy(collection)
+            self.stdout.write(f"Prepared {collection.api_name()}: {result['samples']} samples")
 
     def _drift(self, connection: object, model: object) -> list[str]:
         # The command only accepts PostgreSQL above; Django's standard

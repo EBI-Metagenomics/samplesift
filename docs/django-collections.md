@@ -205,8 +205,8 @@ Index creation uses normal PostgreSQL DDL and can block writes on a populated ta
 Schedule large-table repairs during maintenance.
 
 For spatial collections it also installs the write-version table
-and triggers used by the tile cache. When a cache is configured, it then prewarms
-the cache with unfiltered tiles; pass `--no-warm-cache` to skip this (see
+and triggers used by the tile cache. It then prepares the proximity hierarchy for spatial collections;
+pass `--no-warm-cache` to skip preparation (see
 [Tile caching](tile-cache.md)). It reports missing, extra, type-incompatible, or
 nullability-incompatible columns as schema drift, including point geometry subtype and SRID. It does not alter or drop
 existing table columns. The database user therefore needs permission to create the
@@ -265,9 +265,9 @@ It retains source primary keys in memory for orphan detection.
 It does not lock source records or wrap the entire refresh in one transaction.
 If interrupted, rerun the command.
 Collection writes invalidate existing tiles when cache-version triggers are installed.
-After each collection refresh, the command prewarms its unfiltered clustered tiles when a cache is configured.
-Only selected spatial collections are warmed.
-Use `--no-warm-cache` to skip prewarming:
+After each collection refresh, the command prepares its proximity hierarchy.
+Only selected spatial collections are prepared.
+Use `--no-warm-cache` to skip preparation:
 
 ```shell
 python manage.py samplesift_sync_content samples --no-warm-cache
@@ -327,19 +327,13 @@ Each API collection has discovery and two static `QUERY` endpoints:
 - `GET /samplesift/collections/{api_name}/queryables` returns a JSON Schema document
   describing public queryables and their supported operators.
 - `QUERY /samplesift/collections/{api_name}/tiles/{z}/{x}/{y}` returns a Mapbox Vector Tile.
-  By default, through zoom 14 it groups filtered points by proximity in Web Mercator using
-  PostGIS DBSCAN with a 40-pixel distance and a minimum of one point. Connected
-  chains of nearby points form one cluster, so a cluster can span more than 40
-  pixels. Clustering considers the entire filtered collection before selecting
-  cluster centroids for a tile, ensuring adjacent tiles agree on membership. This
-  can be expensive for large collections. Each query materializes the matching points
-  and their Web Mercator projection once, before the ordered clustering window.
-  Centroids reuse those projected coordinates.
-  Ordering from the input queryset is discarded; clustering retains stable source-key ordering.
-  This permits spatial filtering before sorting and prevents duplicate coordinate transformations.
-  An uncached single-tile request still clusters the whole filtered collection.
-  By default, at zoom 15 and above it returns
-  individual points. Cluster IDs depend on membership and are not permanent.
+  It selects prepared proximity clusters at the requested zoom. CQL2 filters update exact counts
+  within those original groups. Positions, memberships, and `total_count` stay fixed.
+  `point_count` contains matching samples; `is_match` identifies nonzero groups.
+  Zero-count groups remain visible in grey. Above the clustered zoom range, individual
+  points receive counts of zero or one. Missing or stale preparation returns HTTP 503.
+  See [Prepared clusters and tile caching](tile-cache.md) for setup and invalidation.
+
 - `QUERY /samplesift/collections/{api_name}/results` returns individual rows selected only by the body
   filters, ordering, and pagination; it is independent of map bounds.
 
@@ -365,7 +359,7 @@ are unknown under this predicate, including under `not`.
 ]}}
 ```
 
-This filter applies to both results and tiles, before tile clustering. The existing
+This filter selects result rows and matching members of prepared tile clusters. The existing
 filter complexity limit also applies to polygon coordinates.
 
 All materialized scalar fields are queryable by default. Override public names,
@@ -473,7 +467,7 @@ standard API behavior.
 | `SAMPLESIFT_DEFAULT_PAGE_SIZE` | 100 | Positive integer, no greater than the maximum page size |
 | `SAMPLESIFT_MAX_PAGE_SIZE` | 500 | Positive integer |
 | `SAMPLESIFT_CLUSTER_RADIUS_PIXELS` | 40 | Positive integer |
-| `SAMPLESIFT_CLUSTER_MAX_ZOOM` | 14 | Non-negative integer |
+| `SAMPLESIFT_CLUSTER_MAX_ZOOM` | 14 | Integer from 0 through 24 |
 | `SAMPLESIFT_CACHE_ALIAS` | `default` when explicitly configured | Name of a configured Django cache |
 | `SAMPLESIFT_CACHE_TIMEOUT` | 3600 | Positive integer, in seconds |
 
@@ -496,12 +490,10 @@ earlier tiles unreachable, including `QuerySet.update()`, raw SQL, and bulk load
 cached. Cache entries are bypassed while the collection database connection is
 inside a transaction.
 
-`samplesift_sync_schema` also prewarms the clustered zooms (0 to
-`SAMPLESIFT_CLUSTER_MAX_ZOOM`) for the unfiltered query. Prewarmed tiles never expire,
-so configure the cache backend to evict entries when it is full. Run the command
-again after loading data to warm the new version.
-[Tile caching](tile-cache.md) explains the keys, invalidation, and prewarming in
-detail.
+`samplesift_sync_schema` and `samplesift_sync_content` prepare spatial hierarchies by default.
+The `--no-warm-cache` option skips preparation for staged imports.
+Run `samplesift_build_hierarchy` after source changes.
+[Prepared clusters and tile caching](tile-cache.md) explains installation, atomic replacement, and automatic generation cleanup.
 
 The [OBIS example](../examples/obis/README.md#tile-caching) configures Django's
 Redis cache in Docker Compose and shows how to inspect cached tile keys.

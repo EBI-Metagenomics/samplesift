@@ -472,7 +472,7 @@ export class SampleSiftMap extends LitElement {
           id: SAMPLE_LAYER, source: sourceId, 'source-layer': tile.sourceLayer, type: 'circle',
           filter: ['!=', ['get', 'cluster'], true],
           paint: {
-            'circle-radius': 5.5, 'circle-color': '#297c72', 'circle-opacity': 0.95,
+            'circle-radius': 5.5, 'circle-color': ['case', ['==', ['get', 'is_match'], false], '#92999e', '#297c72'], 'circle-opacity': ['case', ['==', ['get', 'is_match'], false], 0.4, 0.95],
             'circle-stroke-color': '#ffffff', 'circle-stroke-width': 1.6,
           },
         });
@@ -480,8 +480,8 @@ export class SampleSiftMap extends LitElement {
           id: CLUSTER_LAYER, source: sourceId, 'source-layer': tile.sourceLayer, type: 'circle',
           filter: ['==', ['get', 'cluster'], true],
           paint: {
-            'circle-radius': ['step', ['to-number', ['get', 'point_count'], 0], 16, 100, 20, 1000, 25],
-            'circle-color': '#176d5c', 'circle-opacity': 0.94,
+            'circle-radius': ['step', ['to-number', ['coalesce', ['get', 'total_count'], ['get', 'point_count']], 0], 16, 100, 20, 1000, 25],
+            'circle-color': ['case', ['==', ['get', 'is_match'], false], '#92999e', '#176d5c'], 'circle-opacity': ['case', ['==', ['get', 'is_match'], false], 0.4, 0.94],
             'circle-stroke-color': '#ffffff', 'circle-stroke-width': 1.5,
           },
         });
@@ -579,7 +579,7 @@ export class SampleSiftMap extends LitElement {
     const selected = this._selectedAccession ?? '';
     const property = this._collectionSourceId ? 'source_pk' : 'accession';
     this._map.setPaintProperty(SAMPLE_LAYER, 'circle-radius', ['case', ['==', ['get', property], selected], 8, 5.5]);
-    this._map.setPaintProperty(SAMPLE_LAYER, 'circle-color', ['case', ['==', ['get', property], selected], '#d08531', '#297c72']);
+    this._map.setPaintProperty(SAMPLE_LAYER, 'circle-color', ['case', ['==', ['get', 'is_match'], false], '#92999e', ['==', ['get', property], selected], '#d08531', '#297c72']);
   }
 
   private _updateSelection(): void {

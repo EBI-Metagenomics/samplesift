@@ -5,7 +5,7 @@ from django.core.cache import caches
 from ninja.errors import HttpError
 
 from samplesift.django.api import _cached_mvt
-from samplesift.django.cache import tile_cache, tile_key, warm_collection
+from samplesift.django.cache import tile_cache, tile_key
 from tests.test_api import ApiSampleCollection
 
 
@@ -23,6 +23,7 @@ def configured_cache(settings, monkeypatch, version):
     monkeypatch.setattr("samplesift.django.api.registry.target_database", lambda: "default")
     monkeypatch.setattr("samplesift.django.api.connections", {"default": MagicMock(in_atomic_block=False)})
     monkeypatch.setattr("samplesift.django.api.collection_version", lambda *args: version["value"])
+    monkeypatch.setattr("samplesift.django.hierarchy.manifest", lambda *args: {"generation": "prepared"})
     return cache
 
 
@@ -96,19 +97,6 @@ def test_canonical_keys_and_timeout(configured_cache, settings, monkeypatch):
     monkeypatch.setattr(configured_cache, "set", setter)
     _cached_mvt(ApiSampleCollection, {}, 0, 0, 0)
     assert setter.call_args.kwargs["timeout"] == 42
-
-
-def test_warm_collection_batches_without_expiry(configured_cache, settings, monkeypatch):
-    settings.SAMPLESIFT_CLUSTER_MAX_ZOOM = 1
-    monkeypatch.setattr("samplesift.django.cache.WARM_BATCH_SIZE", 2)
-    setter = MagicMock(wraps=configured_cache.set_many)
-    monkeypatch.setattr(configured_cache, "set_many", setter)
-    tiles = {0: [("1", 0, 0, b"a")], 1: [("1", 0, 0, b"b"), ("1", 1, 0, b"c"), ("1", 1, 1, b"d")]}
-    assert warm_collection(ApiSampleCollection, lambda z: tiles[z]) == {0: 1, 1: 3}
-    assert setter.call_count == 3
-    assert all(call.kwargs["timeout"] is None for call in setter.call_args_list)
-    monkeypatch.setattr("samplesift.django.api._mvt", MagicMock(side_effect=AssertionError))
-    assert _cached_mvt(ApiSampleCollection, {"filter": None}, 1, 1, 1) == b"d"
 
 
 def test_selected_alias(settings):

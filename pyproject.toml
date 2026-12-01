@@ -48,3 +48,6 @@ profile = "django"
 indent = 4
 max_line_length = 120
 format_attribute_template_tags = true
+
+[tool.uv.build-backend]
+source-exclude = ["**/node_modules/**"]

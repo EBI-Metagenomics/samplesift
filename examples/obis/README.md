@@ -48,8 +48,8 @@ curl -X QUERY http://127.0.0.1:8001/samplesift/collections/occurrences/tiles/10/
 ```
 
 The first request stores the tile; the second can reuse it. Startup also runs
-`samplesift_sync_schema` after reconciling the data, which prewarms the unfiltered
-tiles for zoom 0–14. Inspect the keys with:
+`samplesift_sync_schema` after reconciling the data, which prepares proximity clusters
+for zooms 0–14. Inspect the keys with:
 
 ```sh
 docker compose exec redis redis-cli --scan --pattern '*samplesift:tile:occurrences:*'
@@ -65,7 +65,7 @@ docker compose exec db psql -U obis -d obis -c \
 
 Any write to the collection table, including raw SQL, changes the version. Tiles
 stored under older versions are no longer used. Request-time tiles expire after one
-hour by default, and prewarmed tiles never expire. Compose therefore limits Redis
+hour by default. Prepared cluster tables reside in PostgreSQL. Compose therefore limits Redis
 to 256 MB with least-recently-used eviction. Redis is disposable and its data is
 not persisted. Set `REDIS_URL` before starting Compose to use a different Redis
 endpoint. See [Tile caching](../../docs/tile-cache.md) for details.

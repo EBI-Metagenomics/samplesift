@@ -36,6 +36,8 @@ def get_settings() -> SampleSiftSettings:
         values[key] = value
     if values["default_page_size"] > values["max_page_size"]:
         raise ImproperlyConfigured("SAMPLESIFT_DEFAULT_PAGE_SIZE must not exceed SAMPLESIFT_MAX_PAGE_SIZE.")
+    if values["cluster_max_zoom"] > 24:
+        raise ImproperlyConfigured("SAMPLESIFT_CLUSTER_MAX_ZOOM must not exceed 24.")
     alias = getattr(settings, "SAMPLESIFT_CACHE_ALIAS", None)
     if alias is not None and (not isinstance(alias, str) or alias not in settings.CACHES):
         raise ImproperlyConfigured("SAMPLESIFT_CACHE_ALIAS must name a configured cache.")

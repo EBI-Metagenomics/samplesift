@@ -8,14 +8,14 @@ from django.core.exceptions import ImproperlyConfigured
 from django.core.management.base import BaseCommand, CommandError, CommandParser
 from django.db import connections
 
-from ...cache import tile_cache, warm_collection
+from ...hierarchy import build_hierarchy
 from ...registry import registry
 
 
 class Command(BaseCommand):
     """Refresh one named collection or every registered collection."""
 
-    help = "Synchronise collection content, remove orphaned rows, and prewarm cached tiles."
+    help = "Synchronise collection content, remove orphaned rows, and prepare proximity cluster hierarchies."
 
     def add_arguments(self, parser: CommandParser) -> None:
         """Accept an optional collection API name."""
@@ -27,7 +27,7 @@ class Command(BaseCommand):
         parser.add_argument(
             "--no-warm-cache",
             action="store_true",
-            help="Skip prewarming the tile cache.",
+            help="Skip preparing cluster hierarchies.",
         )
 
     def handle(self, *args: Any, **options: Any) -> None:
@@ -89,18 +89,6 @@ class Command(BaseCommand):
             if (
                 not options["no_warm_cache"]
                 and collection.geometry is not None
-                and tile_cache() is not None
             ):
-                from ...api import _zoom_tiles
-
-                query = rows.all()
-                counts = warm_collection(
-                    collection,
-                    lambda z, collection=collection, query=query: _zoom_tiles(
-                        collection, query, z
-                    ),
-                )
-                self.stdout.write(
-                    f"Warmed {sum(counts.values())} tiles for {collection.api_name()} "
-                    f"(zoom 0-{max(counts)})"
-                )
+                result = build_hierarchy(collection)
+                self.stdout.write(f"Prepared {collection.api_name()}: {result['samples']} samples")

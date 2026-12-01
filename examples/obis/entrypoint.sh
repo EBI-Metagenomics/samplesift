@@ -2,7 +2,7 @@
 set -eu
 
 python manage.py migrate --noinput
-# Warm the tile cache only after the data below is reconciled.
+# Prepare clusters only after the data below is reconciled.
 python manage.py samplesift_sync_schema --no-warm-cache
 
 # loaddata uses raw saves, so it does not invoke collection synchronization.
@@ -26,7 +26,7 @@ for occurrence in Occurrence.objects.iterator():
 print(f"Reconciled {len(source_ids)} OBIS occurrences", flush=True)
 PY
 
-# Reconciling changed the collection version; prewarm empty-query tiles for it.
+# Reconciling changed the collection version; prepare the replacement hierarchy.
 python manage.py samplesift_sync_schema
 
 exec python manage.py runserver 0.0.0.0:8000 "$@"

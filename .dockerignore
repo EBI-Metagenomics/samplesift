@@ -4,3 +4,6 @@ __pycache__
 .pytest_cache
 frontend/node_modules
 src/samplesift/django/static/samplesift/components
+
+src/samplesift/django/node/node_modules
+.mi

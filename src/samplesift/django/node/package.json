@@ -1,0 +1,6 @@
+{
+  "name": "samplesift-hierarchy-builder",
+  "private": true,
+  "type": "module",
+  "dependencies": {"supercluster": "8.0.0"}
+}

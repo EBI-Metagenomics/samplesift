@@ -73,6 +73,10 @@ def storage(
         editor.execute("CREATE EXTENSION IF NOT EXISTS postgis")
         for collection in _registry.collections:
             editor.create_model(_registry.get_model(collection))
+            if collection.geometry is not None:
+                from samplesift.django.cache import version_ddl
+                for sql, params in version_ddl(collection.table_name()):
+                    editor.execute(sql, params)
     try:
         yield alias
     finally:
@@ -173,13 +177,13 @@ def test_empty_source_removes_all_orphans(storage: str) -> None:
 
 
 @pytest.mark.parametrize("skip_warm", [False, True])
-def test_content_sync_warms_current_tiles_unless_disabled(
+def test_content_sync_prepares_hierarchy_unless_disabled(
     storage: str, skip_warm: bool, settings: object, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from django.core.cache import caches
 
     from samplesift.django.api import _mvt
-    from samplesift.django.cache import collection_version, tile_key
+    from samplesift.django.cache import collection_version
 
     settings.CACHES = {
         "default": {
@@ -207,15 +211,12 @@ def test_content_sync_warms_current_tiles_unless_disabled(
     )
     version = collection_version(RefreshCollection, storage)
     assert version is not None
-    cached = cache.get(tile_key(RefreshCollection, version, {}, 0, 0, 0))
     if skip_warm:
-        assert cached is None
-        assert "Warmed" not in output.getvalue()
+        assert "Prepared" not in output.getvalue()
     else:
         rows = _registry.get_model(RefreshCollection).objects.using(storage).all()
-        assert cached == _mvt(RefreshCollection, rows, 0, 0, 0)
-        assert "tiles for refresh-samples" in output.getvalue()
-        assert "(zoom 0-1)" in output.getvalue()
+        assert _mvt(RefreshCollection, rows, 0, 0, 0)
+        assert "Prepared refresh-samples" in output.getvalue()
 
 
 def test_nonspatial_content_sync_skips_warming(
@@ -228,7 +229,7 @@ def test_nonspatial_content_sync_skips_warming(
     }
     warm = Mock()
     monkeypatch.setattr(
-        "samplesift.django.management.commands.samplesift_sync_content.warm_collection",
+        "samplesift.django.management.commands.samplesift_sync_content.build_hierarchy",
         warm,
     )
     call_command("samplesift_sync_content", "refresh-summary", stdout=StringIO())

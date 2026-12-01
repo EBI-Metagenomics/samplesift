@@ -166,33 +166,27 @@ def test_results_use_configured_pagination(settings, monkeypatch) -> None:
         _results_for_collection(ApiSampleCollection, {"limit": 13})
 
 
-def test_tile_clustering_uses_configured_zoom_and_radius(settings, monkeypatch) -> None:
+def test_tiles_use_prepared_rows_at_all_zooms(settings, monkeypatch) -> None:
+    from contextlib import nullcontext
     from unittest.mock import MagicMock
 
     from samplesift.django.api import _mvt
-    from samplesift.django.constants import WEB_MERCATOR_INITIAL_RESOLUTION
 
-    settings.SAMPLESIFT_CLUSTER_MAX_ZOOM = 2
-    settings.SAMPLESIFT_CLUSTER_RADIUS_PIXELS = 9
-    monkeypatch.setattr("samplesift.django.api._tile_polygon", lambda *args: object())
     monkeypatch.setattr(registry, "target_database", lambda: "configured")
-    connection = MagicMock(vendor="postgresql")
+    connection = MagicMock()
     connection.ops.quote_name.side_effect = lambda value: value
     cursor = connection.cursor.return_value.__enter__.return_value
     cursor.fetchone.return_value = (b"tile",)
     monkeypatch.setattr("samplesift.django.api.connections", {"configured": connection})
-    query = MagicMock()
-    query.order_by.return_value = query
-    query.values.return_value.query.sql_with_params.return_value = ("SELECT 1", [])
-    query.filter.return_value.values.return_value.query.sql_with_params.return_value = ("SELECT 1", [])
-
-    assert _mvt(ApiSampleCollection, query, 2, 0, 0) == b"tile"
-    sql, params = cursor.execute.call_args.args
-    assert "ST_ClusterDBSCAN" in sql
-    assert params[0] == WEB_MERCATOR_INITIAL_RESOLUTION / 4 * 9
-
-    _mvt(ApiSampleCollection, query, 3, 0, 0)
-    assert "ST_ClusterDBSCAN" not in cursor.execute.call_args.args[0]
+    monkeypatch.setattr("samplesift.django.hierarchy.reading", lambda *args: nullcontext())
+    select = MagicMock(return_value=("WITH clusters AS (SELECT 1)", []))
+    monkeypatch.setattr("samplesift.django.hierarchy.clusters_sql", select)
+    query = object()
+    for zoom in (0, 3, 24):
+        assert _mvt(ApiSampleCollection, query, zoom, 0, 0) == b"tile"
+        select.assert_called_with(ApiSampleCollection, query, zoom, tiles=[(0, 0)])
+        sql = cursor.execute.call_args.args[0]
+        assert "ST_AsMVT" in sql and "total_count" in sql and "is_match" in sql
 
 
 def test_cluster_radius_uses_512_pixel_vector_tiles() -> None:

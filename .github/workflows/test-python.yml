@@ -63,6 +63,9 @@ jobs:
         with:
           node-version: 24
 
+      - name: Install clustering build dependency
+        run: npm ci --prefix src/samplesift/django/node --ignore-scripts
+
       # uv.lock pins one Django release; --with overlays the matrix version.
       - name: Show Django version
         run: >-

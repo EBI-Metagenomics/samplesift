@@ -15,7 +15,6 @@ VERSION_TRIGGER = "samplesift_version"
 VERSION_FUNCTION = "samplesift_touch_version"
 # Epoch microseconds keep the version exact, compact, and readable in keys.
 VERSION_SQL = f"(extract(epoch FROM synced_at) * 1000000)::bigint::text FROM {VERSION_TABLE} WHERE table_name = %s"
-WARM_BATCH_SIZE = 500
 
 
 def tile_cache():
@@ -78,32 +77,11 @@ def collection_version(collection, using: str) -> str | None:
 def tile_key(collection, version: str, payload: dict[str, Any], z: int, x: int, y: int) -> str:
     """Build a key from the collection version and every input that changes tile bytes."""
     config = get_settings()
+    from .hierarchy import manifest
+    generation = manifest(collection)["generation"]
     # Only the filter affects tiles; {} and {"filter": null} therefore share a key.
     # Sorting JSON object keys makes equivalent filters independent of property order.
-    data = [collection.table_name(), z, x, y, config.cluster_radius_pixels,
+    data = [collection.table_name(), generation, z, x, y, config.cluster_radius_pixels,
             config.cluster_max_zoom, payload.get("filter")]
     digest = hashlib.sha256(json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode()).hexdigest()
     return f"samplesift:tile:{collection.api_name()}:{version}:{digest}"
-
-
-def warm_collection(collection, tiles) -> dict[int, int]:
-    """Store every non-empty empty-filter tile through the clustered zooms.
-
-    ``tiles(z)`` yields ``(version, x, y, bytes)``. Prewarmed tiles never expire:
-    a later write changes the version, which makes them unreachable.
-    """
-    cache = tile_cache()
-    counts: dict[int, int] = {}
-    for z in range(get_settings().cluster_max_zoom + 1):
-        batch: dict[str, bytes] = {}
-        counts[z] = 0
-        for version, x, y, tile in tiles(z):
-            batch[tile_key(collection, version, {}, z, x, y)] = tile
-            if len(batch) >= WARM_BATCH_SIZE:
-                cache.set_many(batch, timeout=None)
-                counts[z] += len(batch)
-                batch = {}
-        if batch:
-            cache.set_many(batch, timeout=None)
-            counts[z] += len(batch)
-    return counts
