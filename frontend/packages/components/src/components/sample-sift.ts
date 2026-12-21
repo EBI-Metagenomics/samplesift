@@ -2,13 +2,13 @@ import { LitElement, css, html, nothing } from 'lit';
 import type { PropertyValues } from 'lit';
 import type { Polygon } from 'geojson';
 import type { StyleSpecification } from 'maplibre-gl';
-import type { MapLayerCatalog, MapLayerState } from '../map/layers';
+import type { MapLayerCatalog, MapLayerOverrides, MapLayerState } from '../map/layers';
 import { createDemoSamples, createFixtureDataSource, createHttpDataSource } from '../data/index';
 import { EMPTY_FILTERS } from '../types';
 import { validateFilters } from '../data/filters';
 import { validatePolygon, validateSearchQuery } from '../data/validation';
 import type { Sample, SampleDataSource, SampleFilters, SearchQuery, SearchResult, SelectionChangeDetail, SampleClickDetail, FilterField, TaxonomyOption } from '../types';
-import { MAP_PARTS } from './selection-map';
+import { MAP_LAYER_OVERRIDES_PROPERTY, MAP_PARTS } from './selection-map';
 import type { SampleSiftMap } from './selection-map';
 import { COLLECTION_PARTS } from './collection-explorer';
 import type { SampleSiftCollection } from './collection-explorer';
@@ -41,6 +41,7 @@ export class SampleSift extends LitElement {
     selection: { attribute: false },
     mapStyle: { attribute: false },
     mapLayers: { attribute: false },
+    mapLayerOverrides: MAP_LAYER_OVERRIDES_PROPERTY,
     mapLayerState: { attribute: false },
     _result: { state: true },
     _loading: { state: true },
@@ -73,6 +74,7 @@ export class SampleSift extends LitElement {
   selection: Polygon | null = null;
   mapStyle: StyleSpecification | string | undefined;
   mapLayers?: MapLayerCatalog;
+  mapLayerOverrides?: MapLayerOverrides;
   mapLayerState?: MapLayerState;
   private _result: SearchResult | null = null;
   private _loading = false;
@@ -425,7 +427,7 @@ export class SampleSift extends LitElement {
     if (this._collectionConfig) return html`<sample-sift-collection exportparts=${COLLECTION_PARTS}
       .layout=${this.layout} .showTable=${this.showTable}
       .options=${this._collectionConfig} .filterMode=${this.filterMode} .filterDebounceMs=${this.filterDebounceMs} .state=${this.collectionState} .paused=${this.collectionPaused}
-      .mapStyle=${this.mapStyle} .mapLayers=${this.mapLayers} .mapLayerState=${this.mapLayerState} .pageSize=${this.pageSize}
+      .mapStyle=${this.mapStyle} .mapLayers=${this.mapLayers} .mapLayerOverrides=${this.mapLayerOverrides} .mapLayerState=${this.mapLayerState} .pageSize=${this.pageSize}
       @maplayerchange=${this.onMapLayerChange}
       @collectionstatechange=${this.onCollectionState}></sample-sift-collection>`;
     const compact = this.layout !== 'full';
@@ -484,6 +486,7 @@ export class SampleSift extends LitElement {
               .selection=${this.selection}
               .mapStyle=${this.mapStyle}
               .mapLayers=${this.mapLayers}
+              .mapLayerOverrides=${this.mapLayerOverrides}
               .mapLayerState=${this.mapLayerState}
               @maplayerchange=${this.onMapLayerChange}
               @layerpanelchange=${this.onLayerPanelChange}

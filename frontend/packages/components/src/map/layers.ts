@@ -16,6 +16,8 @@ export interface MapLayerCatalog {
   basemaps: readonly RasterMapLayer[];
   overlays?: readonly RasterMapLayer[];
 }
+/** Per-layer settings merged onto a catalog, keyed by layer ID (for example, self-hosted tiles). */
+export type MapLayerOverrides = Record<string, Partial<Omit<RasterMapLayer, 'id'>>>;
 export interface MapLayerState {
   basemap: string;
   overlays: Record<string, { visible: boolean; opacity: number }>;
@@ -106,6 +108,21 @@ export function validateMapLayerCatalog(value: unknown): asserts value is MapLay
     if (layer.legend !== undefined && (!Array.isArray(layer.legend) || !layer.legend.every(entry => record(entry)
       && text(entry.label) && typeof entry.color === 'string' && /^#[\da-f]{6}$/i.test(entry.color)))) throw new Error('Map legends require labels and six-digit hex colors.');
   }
+}
+
+/** Return a new catalog with each override shallow-merged onto the layer with that ID. */
+export function applyMapLayerOverrides(catalog: MapLayerCatalog, overrides: unknown): MapLayerCatalog {
+  if (!record(overrides)) throw new Error('Map layer overrides must be an object keyed by layer ID.');
+  const ids = new Set([...catalog.basemaps, ...(catalog.overlays ?? [])].map(layer => layer.id));
+  for (const [id, override] of Object.entries(overrides)) {
+    if (!ids.has(id)) throw new Error(`Unknown map layer override: ${id}.`);
+    if (!record(override) || Object.hasOwn(override, 'id')) throw new Error(`Map layer override ${id} must be an object without an ID.`);
+  }
+  const merge = (layer: RasterMapLayer) => Object.hasOwn(overrides, layer.id)
+    ? { ...layer, ...(overrides[layer.id] as Partial<RasterMapLayer>) } : layer;
+  const next = { ...catalog, basemaps: catalog.basemaps.map(merge), ...(catalog.overlays ? { overlays: catalog.overlays.map(merge) } : {}) };
+  validateMapLayerCatalog(next);
+  return next;
 }
 
 /** Return a fresh, complete UI state; omitted overlays start hidden at 45% opacity. */

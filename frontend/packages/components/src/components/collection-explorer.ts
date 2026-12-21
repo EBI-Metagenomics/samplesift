@@ -1,6 +1,6 @@
 import { LitElement, css, html, nothing, type PropertyValues } from 'lit';
 import type { StyleSpecification } from 'maplibre-gl';
-import type { MapLayerCatalog, MapLayerState } from '../map/layers';
+import type { MapLayerCatalog, MapLayerOverrides, MapLayerState } from '../map/layers';
 import {
   buildCollectionQuery, createCollectionDataSource, createEmptyCollectionState, validateCollectionState,
 } from '../collection/index';
@@ -13,7 +13,7 @@ import type { SampleSiftCollectionFilterForm } from './collection-filter-form';
 import type { CollectionTileSource } from '../collection/tiles';
 import type { SelectionChangeDetail } from '../types';
 import type { SampleSiftMap } from './selection-map';
-import { MAP_PARTS } from './selection-map';
+import { MAP_LAYER_OVERRIDES_PROPERTY, MAP_PARTS } from './selection-map';
 import { FILTER_PARTS } from './collection-filter-form';
 import { compactLayoutStyles, focusPanel, restorePanelFocus, reconcilePanelFocus, type ExplorerPanel } from './explorer-layout';
 
@@ -24,7 +24,7 @@ export class SampleSiftCollection extends LitElement {
   static properties = {
     layout: { type: String }, showTable: { type: Boolean, attribute: 'show-table' }, _panel: { state: true },
     options: { attribute: false }, state: { attribute: false }, mapStyle: { attribute: false },
-    mapLayers: { attribute: false }, mapLayerState: { attribute: false },
+    mapLayers: { attribute: false }, mapLayerOverrides: MAP_LAYER_OVERRIDES_PROPERTY, mapLayerState: { attribute: false },
     pageSize: { type: Number }, paused: { type: Boolean },
     filterMode: { type: String, attribute: 'filter-mode' }, filterDebounceMs: { type: Number, attribute: 'filter-debounce-ms' },
     _restoreRevision: { state: true },
@@ -39,6 +39,7 @@ export class SampleSiftCollection extends LitElement {
   state: CollectionSearchState = createEmptyCollectionState();
   mapStyle?: StyleSpecification | string;
   mapLayers?: MapLayerCatalog;
+  mapLayerOverrides?: MapLayerOverrides;
   mapLayerState?: MapLayerState;
   pageSize = 25;
   paused = false;
@@ -303,7 +304,7 @@ export class SampleSiftCollection extends LitElement {
       </aside>
       <main>
         <sample-sift-map exportparts=${MAP_PARTS} .tileSource=${this._tileSource} .selection=${this.state.selection} .selectionModes=${modes}
-          .mapStyle=${this.mapStyle} .mapLayers=${this.mapLayers} .mapLayerState=${this.mapLayerState}
+          .mapStyle=${this.mapStyle} .mapLayers=${this.mapLayers} .mapLayerOverrides=${this.mapLayerOverrides} .mapLayerState=${this.mapLayerState}
           @layerpanelchange=${this.onLayerPanelChange} @maplayerchange=${this.onMapLayerChange} @selectionchange=${this.onSelection} @featureclick=${this.onFeature}></sample-sift-map>
         <div class="caption">${this.options?.tiles ? 'The map shows all matching locations. Cluster labels count records; zoom in to explore.' : this.showTable ? 'No vector-tile layer configured. Records are available in the table.' : 'No collection map tiles configured.'}</div>
         ${this._activeFeature ? html`<details part="feature-details" class="feature" open><summary>Selected record: <strong data-record-label>${recordLabel(this._activeFeature, metadata.record)}</strong></summary>${this.renderRecordUrl(this._activeFeature, metadata)}<dl>${Object.entries(this._activeFeature).filter(([key]) => !['source_pk', 'geometry', 'cluster', 'cluster_id', 'point_count'].includes(key)).map(([key, value]) => html`<dt>${key}</dt><dd>${this.format(value)}</dd>`)}</dl></details>` : nothing}
