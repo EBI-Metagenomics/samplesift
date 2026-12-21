@@ -93,9 +93,26 @@ A raw `uv build` in a checkout requires previously generated frontend assets.
 
 ## Thin component wrapper
 
-The synced properties are `demo`, `api_url`, `collection`, and `tile_layer`.
+The synced properties are `demo`, `api_url`, `collection`, `tile_layer`, and
+`map_layer_overrides`.
 Their Python names map directly to the component's existing JavaScript properties.
 Assignments update the displayed component.
+
+`map_layer_overrides` replaces settings of a map layer by its ID, for example to load
+WorldCover from your own tile server. Other layer settings, including attribution, are kept.
+Changing it updates the map without repeating the search:
+
+```python
+explorer.map_layer_overrides = {
+    "worldcover-2021": {
+        "tiles": ["https://tiles.example.org/worldcover-2021/{z}/{x}/{y}.png"],
+        "maxZoom": 14,
+    }
+}
+```
+
+The component validates the overrides and shows a layer error on the map if they are invalid.
+See [Replace a layer's tiles](../frontend/packages/components/README.md#replace-a-layers-tiles).
 The wrapper removes its trait listeners and component when the view closes.
 Set `component_url` before display; module changes do not reload an existing view.
 

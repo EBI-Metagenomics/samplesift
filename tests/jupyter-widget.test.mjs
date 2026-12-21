@@ -38,7 +38,7 @@ function setup() {
   const state = {
     component_url: 'data:text/javascript,export{}', demo: false,
     api_url: 'http://localhost/samplesift', collection: 'occurrences', tile_layer: 'occurrences',
-    query_state: emptyState(), page: {}, query_error: '',
+    map_layer_overrides: {}, query_state: emptyState(), page: {}, query_error: '',
   };
   const model = modelFor(state);
   return { component, state, model };
@@ -101,5 +101,20 @@ test('invalid Python filters pause the search and expose an error; valid filters
   model.set({ query_state: emptyState() });
   assert.equal(state.query_error, '');
   assert.equal(component.collectionPaused, false);
+  cleanup();
+});
+
+test('map layer overrides update the component without pausing or clearing results', async () => {
+  const { component, state, model } = setup();
+  const cleanup = await render(component, model);
+  assert.deepEqual(component.mapLayerOverrides, {});
+  emit(component, 'collectionready', {});
+  const page = { state: emptyState(), query: { limit: 1, offset: 0 }, result: { items: [], total: 0, limit: 1, offset: 0 } };
+  emit(component, 'collectionresultschange', page);
+  const overrides = { 'worldcover-2021': { tiles: ['https://tiles.example/wc/{z}/{x}/{y}.png'], maxZoom: 14 } };
+  model.set({ map_layer_overrides: overrides });
+  assert.deepEqual(component.mapLayerOverrides, overrides);
+  assert.equal(component.collectionPaused, false);
+  assert.deepEqual(state.page.result, page.result);
   cleanup();
 });
