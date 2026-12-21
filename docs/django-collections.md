@@ -476,6 +476,7 @@ standard API behavior.
 | `SAMPLESIFT_CLUSTER_MAX_ZOOM` | 14 | Non-negative integer |
 | `SAMPLESIFT_CACHE_ALIAS` | `default` when explicitly configured | Name of a configured Django cache |
 | `SAMPLESIFT_CACHE_TIMEOUT` | 3600 | Positive integer, in seconds |
+| `SAMPLESIFT_MAP_LAYER_OVERRIDES` | `{}` | Dict of layer IDs to dicts of layer settings, JSON-serializable; see [Map layers](#map-layers) |
 
 Filter depth starts at zero; the node limit counts all objects, arrays, and
 scalar values in the expression. The clustering radius is measured in pixels;
@@ -505,3 +506,32 @@ detail.
 
 The [OBIS example](../examples/obis/README.md#tile-caching) configures Django's
 Redis cache in Docker Compose and shows how to inspect cached tile keys.
+
+## Map layers
+
+The `{% samplesift %}` tag renders the default map layers. To load a layer from a
+different tile server, for example a self-hosted WorldCover copy, set
+`SAMPLESIFT_MAP_LAYER_OVERRIDES`:
+
+```python
+SAMPLESIFT_MAP_LAYER_OVERRIDES = {
+    "worldcover-2021": {
+        "tiles": ["https://tiles.example.org/worldcover-2021/{z}/{x}/{y}.png"],
+        "maxZoom": 14,
+    },
+}
+```
+
+Keys are layer IDs and values use the frontend's `RasterMapLayer` field names. Each
+value is merged onto that layer, so attribution, legend and other settings are kept.
+Pass `map_layer_overrides=` to one tag to replace the setting for that embed:
+
+```django
+{% samplesift "occurrences" map_layer_overrides=overrides %}
+```
+
+Django checks only the shape. The browser checks layer IDs and fields and shows a
+layer error on the map if they are invalid. The value is rendered as an escaped
+`map-layer-overrides` attribute, with no inline script. See
+[Replace a layer's tiles](../frontend/packages/components/README.md#replace-a-layers-tiles),
+which also covers attribution for self-hosted tiles.

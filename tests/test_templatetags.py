@@ -68,6 +68,39 @@ def test_escapes_attributes() -> None:
     assert 'class="x&quot; onload=&quot;alert(1)"' in html
 
 
+OVERRIDES = {"worldcover-2021": {"tiles": ["https://tiles.example/wc/{z}/{x}/{y}.png"], "maxZoom": 14}}
+OVERRIDES_ATTRIBUTE = (
+    'map-layer-overrides="{&quot;worldcover-2021&quot;: {&quot;tiles&quot;: '
+    '[&quot;https://tiles.example/wc/{z}/{x}/{y}.png&quot;], &quot;maxZoom&quot;: 14}}"'
+)
+
+
+def test_omits_map_layer_overrides_by_default() -> None:
+    assert "map-layer-overrides" not in render('{% samplesift "tag-samples" %}')
+
+
+def test_renders_map_layer_overrides_from_settings(settings) -> None:
+    settings.SAMPLESIFT_MAP_LAYER_OVERRIDES = OVERRIDES
+
+    assert OVERRIDES_ATTRIBUTE in render('{% samplesift "tag-samples" %}')
+
+
+def test_tag_map_layer_overrides_replace_settings(settings) -> None:
+    settings.SAMPLESIFT_MAP_LAYER_OVERRIDES = {"satellite": {"maxZoom": 12}}
+    html = render('{% samplesift "tag-samples" map_layer_overrides=overrides %}', overrides=OVERRIDES)
+
+    assert OVERRIDES_ATTRIBUTE in html
+    assert "satellite" not in html
+
+
+def test_escapes_map_layer_overrides() -> None:
+    overrides = {"worldcover-2021": {"attribution": '"><script>alert(1)</script>'}}
+    html = render('{% samplesift "tag-samples" map_layer_overrides=overrides %}', overrides=overrides)
+
+    assert "<script>alert" not in html
+    assert "&lt;script&gt;" in html
+
+
 def test_rejects_unknown_collection() -> None:
     with pytest.raises(KeyError, match="Unknown SampleSift collection 'missing'"):
         render('{% samplesift "missing" %}')
@@ -75,7 +108,11 @@ def test_rejects_unknown_collection() -> None:
 
 @pytest.mark.parametrize(
     "markup",
-    ['{% samplesift "tag-samples" filter_mode="live" %}', '{% samplesift "tag-samples" style="x" %}'],
+    [
+        '{% samplesift "tag-samples" filter_mode="live" %}',
+        '{% samplesift "tag-samples" style="x" %}',
+        '{% samplesift "tag-samples" map_layer_overrides="x" %}',
+    ],
 )
 def test_rejects_invalid_arguments(markup: str) -> None:
     with pytest.raises(TemplateSyntaxError):
