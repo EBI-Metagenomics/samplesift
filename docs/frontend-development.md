@@ -72,6 +72,9 @@ task frontend:test:browser
 `frontend:check` runs lint, TypeScript checks, and unit tests in sequence.
 Individual tasks are `frontend:lint`, `frontend:typecheck`, and `frontend:test`.
 The browser tests start their own Vite server on port 5173.
+A test that starts its own `node:http` server must call `closeAllConnections()`
+before `close()`: on Node 24 (CI), a socket Chromium opened without sending a
+request keeps `close()` pending, and the test ends in a bare timeout.
 An installed Chrome can replace the downloaded Chromium:
 
 ```sh
