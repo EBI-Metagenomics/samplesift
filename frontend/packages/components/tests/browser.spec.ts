@@ -304,6 +304,7 @@ test('map workers load from Vite when embedded on a notebook origin', async ({ p
     await expect(form.locator('.error[role="alert"]')).toHaveCount(0);
     expect(wrongOriginRequests).toEqual([]);
   } finally {
+    host.closeAllConnections();
     await new Promise<void>((resolve, reject) => host.close(error => error ? reject(error) : resolve()));
   }
 });
