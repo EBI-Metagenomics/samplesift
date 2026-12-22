@@ -23,6 +23,8 @@ class SampleSift(anywidget.AnyWidget):
     :param collection: Collection name; empty selects the legacy component mode.
     :param tile_layer: Source layer name in the collection's vector tiles.
     :param query_state: Initial predicates, sort order, and optional GeoJSON polygon.
+    :param map_layer_overrides: Settings merged onto map layers by layer ID, for example
+        ``{"worldcover-2021": {"tiles": [...], "maxZoom": 14}}``. Changes apply live.
     """
 
     _esm = Path(__file__).parent / "static" / "widget.js"
@@ -32,6 +34,7 @@ class SampleSift(anywidget.AnyWidget):
     api_url = Unicode("").tag(sync=True)
     collection = Unicode("").tag(sync=True)
     tile_layer = Unicode("").tag(sync=True)
+    map_layer_overrides = Dict().tag(sync=True)
 
     query_state = Dict().tag(sync=True)
     query_error = Unicode("").tag(sync=True)

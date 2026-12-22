@@ -230,6 +230,25 @@ test('layer controls change display lazily without replacing the map, sample que
   expect((await checkMap(first)).sameSource).toBe(true);
 });
 
+test('the map-layer-overrides attribute repoints a provider live and keeps its attribution', async ({ page }) => {
+  const { first, providers, queries } = await open(page);
+  await configure(first, state('standard', true));
+  await expect.poll(() => providers.includes('worldcover-2021')).toBe(true);
+  const before = queries.length, saved = await saveMap(first);
+  await first.evaluate((element: SampleSift) => element.setAttribute('map-layer-overrides', JSON.stringify({
+    'worldcover-2021': { tiles: ['http://127.0.0.1:5173/__layer-fixture/self-hosted/{z}/{x}/{y}.png'], maxZoom: 14 },
+  })));
+  await expect.poll(() => providers.includes('self-hosted')).toBe(true);
+  expect((await rasterLayers(first)).map(layer => layer.url.split('/')[4])).toEqual(['standard', 'self-hosted']);
+  await expect(first.locator('.maplibregl-ctrl-attrib-inner')).toContainText('Test WorldCover attribution');
+  expect(await checkMap(first)).toEqual({ sameMap: true, sameDraw: true, sameSource: true, snapshot: saved });
+  expect(queries).toHaveLength(before);
+  await first.evaluate((element: SampleSift) => element.setAttribute('map-layer-overrides', '{"worldcover-2021"'));
+  await expect(first.getByRole('alert').filter({ hasText: 'Map layer overrides must be an object' })).toBeVisible();
+  await first.evaluate((element: SampleSift) => element.removeAttribute('map-layer-overrides'));
+  await expect.poll(async () => (await rasterLayers(first)).map(layer => layer.url.split('/')[4])).toEqual(['standard', 'worldcover-2021']);
+});
+
 test('provider retries and stale failures are isolated from collection tile failures', async ({ page }) => {
   const { first, second, queries, tiles } = await open(page);
   await configure(first);

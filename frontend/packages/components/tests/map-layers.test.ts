@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { defaultMapLayers, normalizeMapLayerState, validateMapLayerCatalog } from '../src/map/layers';
+import { applyMapLayerOverrides, defaultMapLayers, normalizeMapLayerState, validateMapLayerCatalog } from '../src/map/layers';
 import type { MapLayerCatalog, MapLayerState } from '../src/map/layers';
 
 const catalog = (): MapLayerCatalog => ({
@@ -39,6 +39,28 @@ describe('map layer catalog', () => {
       const configuration = catalog();
       Object.assign(configuration.basemaps[0], patch);
       expect(() => validateMapLayerCatalog(configuration)).toThrow();
+    }
+  });
+});
+
+describe('map layer overrides', () => {
+  it('replaces only the overridden settings and keeps attribution, legend and the caller catalog', () => {
+    const tiles = ['https://tiles.example.org/worldcover-2021/{z}/{x}/{y}.png'];
+    const next = applyMapLayerOverrides(defaultMapLayers, { 'worldcover-2021': { tiles, maxZoom: 14 } });
+    const original = defaultMapLayers.overlays?.[0];
+    expect(next.overlays?.[0]).toEqual({ ...original, tiles, maxZoom: 14 });
+    expect(next.basemaps).toEqual(defaultMapLayers.basemaps);
+    expect(original?.tiles[0]).toContain('mapproxy.terrascope.be');
+    expect(applyMapLayerOverrides(catalog(), { standard: { tiles: ['/self/{z}/{x}/{y}.png'] } }).basemaps[0].tiles).toEqual(['/self/{z}/{x}/{y}.png']);
+    expect(applyMapLayerOverrides(catalog(), {})).toEqual(catalog());
+  });
+
+  it('rejects unknown layers, ID changes, non-objects and overrides that break validation', () => {
+    expect(() => applyMapLayerOverrides(catalog(), { missing: { maxZoom: 3 } })).toThrow(/Unknown map layer override: missing/);
+    expect(() => applyMapLayerOverrides(catalog(), { cover: { id: 'other' } })).toThrow(/without an ID/);
+    for (const overrides of ['{"cover"', [], null, { cover: 'x' }]) expect(() => applyMapLayerOverrides(catalog(), overrides)).toThrow();
+    for (const patch of [{ attribution: '' }, { tiles: ['https://example.org/plain.png'] }, { maxZoom: 25 }, { unknown: true }]) {
+      expect(() => applyMapLayerOverrides(catalog(), { cover: patch })).toThrow();
     }
   });
 });

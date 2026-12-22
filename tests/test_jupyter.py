@@ -19,9 +19,11 @@ def test_widget_configuration_is_synced() -> None:
         api_url="https://example.org/samplesift",
         collection="occurrences",
         tile_layer="occurrences",
+        map_layer_overrides={"worldcover-2021": {"maxZoom": 14}},
     )
     try:
         state = widget.get_state()
+        assert state["map_layer_overrides"] == {"worldcover-2021": {"maxZoom": 14}}
         assert state["component_url"] == "http://localhost:5174/src/index.ts"
         assert state["api_url"] == "https://example.org/samplesift"
         assert state["collection"] == state["tile_layer"] == "occurrences"

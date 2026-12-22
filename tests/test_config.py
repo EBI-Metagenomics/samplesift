@@ -25,3 +25,14 @@ def test_default_page_cannot_exceed_maximum(settings):
     settings.SAMPLESIFT_MAX_PAGE_SIZE = 10
     with pytest.raises(ImproperlyConfigured, match="SAMPLESIFT_DEFAULT_PAGE_SIZE"):
         get_settings()
+
+
+@pytest.mark.parametrize("value", [[], {"worldcover-2021": "x"}, {1: {}}, {"worldcover-2021": {"maxZoom": float("nan")}}])
+def test_invalid_map_layer_overrides_are_rejected(settings, value):
+    settings.SAMPLESIFT_MAP_LAYER_OVERRIDES = value
+    with pytest.raises(ImproperlyConfigured, match="SAMPLESIFT_MAP_LAYER_OVERRIDES"):
+        get_settings()
+
+
+def test_map_layer_overrides_default_to_empty():
+    assert get_settings().map_layer_overrides == {}

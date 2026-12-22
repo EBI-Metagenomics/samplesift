@@ -170,6 +170,18 @@ Use CSS variables for the theme and named CSS parts for individual controls. The
 
 The **Layers** control offers Standard (OpenStreetMap), Satellite (ESA Sentinel-2 RGB, 2021 composite), and Topographic (OpenTopoMap) backgrounds. **WorldCover 2021** is a separate land-cover overlay with opacity and a class legend. Its colors describe the 2021 map, not the environment on a sample's collection date. These are display layers: showing WorldCover does not add a land-cover search predicate.
 
+### Replace a layer's tiles
+
+To load one layer from a different server, for example a self-hosted WorldCover copy, set `mapLayerOverrides` (attribute `map-layer-overrides`, JSON) instead of rebuilding the catalog. Each key is a layer ID and its value is merged onto that layer, so the other settings, including attribution and legend, stay as they are:
+
+```html
+<sample-sift map-layer-overrides='{"worldcover-2021": {"tiles": ["https://tiles.example.org/worldcover-2021/{z}/{x}/{y}.png"], "maxZoom": 14}}'></sample-sift>
+```
+
+The same works as a property, on all three elements, and it applies to `mapLayers` when set, otherwise to the default catalog. Overrides are ignored when only `mapStyle` is set. An unknown layer ID, an `id` key, or a result that fails catalog validation shows a layer configuration error on the map; samples are unaffected. Changes apply live. `applyMapLayerOverrides(catalog, overrides)` from `@microbiome-informatics/samplesift/data` returns the merged catalog for hosts that build their own. The Django tag and the Jupyter widget pass the same object; see their docs.
+
+Attribution follows the data, not the server. WorldCover is CC BY 4.0, so self-hosted tiles keep the ESA attribution, which the override leaves in place. To credit the tile host as well, override `attribution` with the full ESA text followed by your own note.
+
 Switching these layers keeps the same MapLibre instance, camera, sample layers, highlighting, committed region and unfinished drawing. Only active providers load tiles. Provider loading/error feedback is separate from sample-location tile errors, so a background outage does not disable sample interaction. Provider attribution remains on the map. A provider that fails or takes longer than 15 seconds offers its own retry action; the map-only element also exposes `retryMapLayer(id)`. The composed `maplayererror` event reports `{ id, message }`.
 
 The same `mapLayers` and `mapLayerState` JavaScript properties work on `<sample-sift>`, `<sample-sift-collection>` and `<sample-sift-map>`:

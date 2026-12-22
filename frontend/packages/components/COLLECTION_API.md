@@ -25,6 +25,7 @@ For object configuration, assign `collectionOptions`; it takes precedence over t
 | `filterMode` (default `'manual'`) | `filterMode` |
 | `filterDebounceMs` (default `500`) | `filterDebounceMs` |
 | `mapLayers` | `mapLayers` |
+| `mapLayerOverrides` (attribute `map-layer-overrides`) | `mapLayerOverrides` |
 | `mapLayerState` | `mapLayerState` |
 | `layout` (default `'compact'`) | `layout` |
 | `showTable` (default `false`, attribute `show-table`) | `showTable` |

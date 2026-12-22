@@ -1,6 +1,8 @@
 """Validated SampleSift configuration."""
 
-from dataclasses import dataclass
+import json
+from dataclasses import dataclass, field
+from typing import Any
 
 from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
@@ -15,6 +17,7 @@ class SampleSiftSettings:
     cluster_radius_pixels: int
     cluster_max_zoom: int
     cache_timeout: int
+    map_layer_overrides: dict[str, dict[str, Any]] = field(default_factory=dict)
 
 
 def get_settings() -> SampleSiftSettings:
@@ -39,4 +42,24 @@ def get_settings() -> SampleSiftSettings:
     alias = getattr(settings, "SAMPLESIFT_CACHE_ALIAS", None)
     if alias is not None and (not isinstance(alias, str) or alias not in settings.CACHES):
         raise ImproperlyConfigured("SAMPLESIFT_CACHE_ALIAS must name a configured cache.")
-    return SampleSiftSettings(**values)
+    overrides = getattr(settings, "SAMPLESIFT_MAP_LAYER_OVERRIDES", {})
+    try:
+        validate_map_layer_overrides(overrides)
+    except ValueError as error:
+        raise ImproperlyConfigured(f"SAMPLESIFT_MAP_LAYER_OVERRIDES {error}") from error
+    return SampleSiftSettings(**values, map_layer_overrides=overrides)
+
+
+def validate_map_layer_overrides(value: object) -> None:
+    """Check the shape of map layer overrides; the browser validates layer IDs and fields.
+
+    :raises ValueError: If the value is not a JSON object of objects keyed by layer ID.
+    """
+    if not isinstance(value, dict) or not all(
+        isinstance(key, str) and isinstance(layer, dict) for key, layer in value.items()
+    ):
+        raise ValueError("must be a dict of layer IDs to dicts of layer settings.")
+    try:
+        json.dumps(value, allow_nan=False)
+    except (TypeError, ValueError) as error:
+        raise ValueError(f"must be JSON-serializable: {error}") from error

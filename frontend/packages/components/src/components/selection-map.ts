@@ -23,8 +23,8 @@ import { isValidCoordinate, validatePolygon } from '../data/validation';
 import type { Sample, SampleClickDetail, SelectionChangeDetail } from '../types';
 import { createCollectionTileLoader } from '../collection/tiles';
 import type { CollectionFeatureClickDetail, CollectionTileSource } from '../collection/tiles';
-import { defaultMapLayers, normalizeMapLayerState, validateMapLayerCatalog } from '../map/layers';
-import type { MapLayerCatalog, MapLayerState, RasterMapLayer } from '../map/layers';
+import { applyMapLayerOverrides, defaultMapLayers, normalizeMapLayerState, validateMapLayerCatalog } from '../map/layers';
+import type { MapLayerCatalog, MapLayerOverrides, MapLayerState, RasterMapLayer } from '../map/layers';
 import { MANAGED_SOURCE_PREFIX, ManagedRasterLayers } from '../map/managed-layers';
 import type { ManagedLayerStatus } from '../map/managed-layers';
 
@@ -67,6 +67,11 @@ const clonePolygon = (polygon: Polygon): Polygon => ({
   type: 'Polygon',
   coordinates: polygon.coordinates.map((ring) => ring.map((position) => [...position])),
 });
+/** `map-layer-overrides` JSON attribute; unparsable text is kept so validation reports it on the map. */
+export const MAP_LAYER_OVERRIDES_PROPERTY = {
+  attribute: 'map-layer-overrides',
+  converter: { fromAttribute: (value: string | null) => { if (value === null) return undefined; try { return JSON.parse(value); } catch { return value; } } },
+} as const;
 
 /** A framework-independent map; sample retrieval belongs to the host/data adapter. */
 export class SampleSiftMap extends LitElement {
@@ -77,6 +82,7 @@ export class SampleSiftMap extends LitElement {
     selection: { attribute: false },
     mapStyle: { attribute: false },
     mapLayers: { attribute: false },
+    mapLayerOverrides: MAP_LAYER_OVERRIDES_PROPERTY,
     mapLayerState: { attribute: false },
     _layersOpen: { state: true },
     _layerState: { state: true },
@@ -165,6 +171,7 @@ export class SampleSiftMap extends LitElement {
   selection: Polygon | null = null;
   mapStyle?: StyleSpecification | string;
   mapLayers?: MapLayerCatalog;
+  mapLayerOverrides?: MapLayerOverrides;
   mapLayerState?: MapLayerState;
 
   private _layersOpen = false;
@@ -218,7 +225,7 @@ export class SampleSiftMap extends LitElement {
   }
 
   protected updated(changed: PropertyValues<this>): void {
-    if (changed.has('mapLayers') || changed.has('mapLayerState') || changed.has('mapStyle')) this._resolveMapLayers();
+    if (changed.has('mapLayers') || changed.has('mapLayerOverrides') || changed.has('mapLayerState') || changed.has('mapStyle')) this._resolveMapLayers();
     if (changed.has('selectionModes') && this._mode !== 'select' && !this.selectionModes.includes(this._mode)) this.setMode('select');
     if (changed.has('mapStyle') && this._map) {
       this._unmountMap();
@@ -645,8 +652,9 @@ export class SampleSiftMap extends LitElement {
   /** Restore presentation preferences silently; they never enter the collection query. */
   private _resolveMapLayers(): void {
     try {
-      const catalog = this.mapLayers ?? (this.mapStyle === undefined ? defaultMapLayers : undefined);
+      let catalog = this.mapLayers ?? (this.mapStyle === undefined ? defaultMapLayers : undefined);
       if (catalog) validateMapLayerCatalog(catalog);
+      if (catalog && this.mapLayerOverrides !== undefined) catalog = applyMapLayerOverrides(catalog, this.mapLayerOverrides);
       this._layerCatalog = catalog;
       this._layerState = catalog ? normalizeMapLayerState(this.mapLayerState, catalog) : undefined;
       this._layerConfigError = '';

@@ -26,6 +26,7 @@ async function render({ model, el }, loadComponent) {
   };
   const properties = {
     demo: "demo", api_url: "apiUrl", collection: "collection", tile_layer: "tileLayer",
+    map_layer_overrides: "mapLayerOverrides",
   };
   const listeners = Object.entries(properties).map(([trait, property]) => {
     const update = () => {

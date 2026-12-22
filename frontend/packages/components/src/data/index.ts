@@ -10,5 +10,5 @@ export type * from '../types';
 export type { HttpDataSourceOptions } from './http';
 export * from '../collection/index';
 
-export { defaultMapLayers, validateMapLayerCatalog, normalizeMapLayerState } from '../map/layers';
-export type { RasterMapLayer, MapLayerCatalog, MapLayerState } from '../map/layers';
+export { defaultMapLayers, validateMapLayerCatalog, normalizeMapLayerState, applyMapLayerOverrides } from '../map/layers';
+export type { RasterMapLayer, MapLayerCatalog, MapLayerOverrides, MapLayerState } from '../map/layers';
